@@ -1,0 +1,114 @@
+# Item 2: kgateway's own JWT + RBAC policy CRDs enforce the rider JWT at the
+# spike-gw ingress Gateway. This mechanism never routes through or depends on
+# the waypoint, so it holds regardless of item 1's outcome: kgateway
+# validates the JWT, maps its claims onto x-rider-id/x-rider-tier request
+# headers (overwriting anything the client sent under those names), strips
+# the Authorization header before forwarding upstream, and runs a CEL role
+# check gating /ops on the token's roles claim.
+#
+# spec.jwt.providers[].jwks.remote points at the in-cluster jwks Service
+# (hack/spike/manifests/jwks.yaml), which serves the JWKS for jwtgen's test
+# key (bin/jwtgen -jwks), so kgateway validates exactly what jwtgen signs.
+#
+# Applied by hack/spike/deploy-workloads.sh, after workloads.yaml and the
+# jwks-content ConfigMap. This file is the sole owner of the spike-gw-routes
+# HTTPRoute (workloads.yaml only owns the spike-gw Gateway/GatewayParameters)
+# so a later re-run of deploy-workloads.sh can't drop these JWT filters.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: rider-jwt-provider
+  namespace: spike-app
+spec:
+  jwt:
+    providers:
+      - name: rider-jwt
+        issuer: http://localhost:8080/auth/realms/spike
+        claimsToHeaders:
+          - name: sub
+            header: x-rider-id
+          - name: tier
+            header: x-rider-tier
+        jwks:
+          remote:
+            url: http://jwks.spike-app.svc.cluster.local/jwks.json
+            backendRef:
+              name: jwks
+              port: 80
+---
+# Validates the JWT and maps its claims to trusted headers on every route
+# that requires a rider identity. forwardToken is left unset (false), so the
+# Authorization header carrying the raw token is stripped before the
+# request reaches echo/relay.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: rider-jwt
+  namespace: spike-app
+spec:
+  jwtAuth:
+    extensionRef:
+      name: rider-jwt-provider
+---
+# Same JWT validation as rider-jwt, plus an RBAC check requiring the roles
+# claim to contain "ops". Attached only to the /ops rule (see
+# spike-gw-routes below), so /echo isn't role-gated.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: rider-jwt-ops
+  namespace: spike-app
+spec:
+  jwtAuth:
+    extensionRef:
+      name: rider-jwt-provider
+  rbac:
+    policy:
+      matchExpressions:
+        - "'ops' in metadata.filter_metadata['envoy.filters.http.jwt_authn']['payload']['roles']"
+---
+# spike-gw-routes: the two TrafficPolicies above attached per-rule via
+# ExtensionRef filters on /echo and /ops. This is its one owner (see the
+# note at the top of this file).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spike-gw-routes
+  namespace: spike-app
+spec:
+  parentRefs:
+    - name: spike-gw
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /echo
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt
+      backendRefs:
+        - name: echo
+          port: 80
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /ops
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt-ops
+      backendRefs:
+        - name: echo
+          port: 80
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /hop
+      backendRefs:
+        - name: relay
+          port: 80

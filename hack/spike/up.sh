@@ -133,12 +133,19 @@ install_kgateway() {
     --namespace kgateway-system --create-namespace \
     --kube-context "$KUBECTL_CONTEXT"
 
+  # waypoint.enabled sets KGW_INGRESS_USE_WAYPOINTS: ingress traffic to a
+  # Service labeled istio.io/ingress-use-waypoint=true is sent to its
+  # ClusterIP instead of pod IPs, so ztunnel can route it through the
+  # Service's Istio waypoint. Without this, kgateway's Envoy only ever
+  # addresses pod IPs (EDS), which ztunnel never sends through a waypoint
+  # scoped to Service traffic (ambient's waypoint default).
   echo "Installing kgateway ${KGATEWAY_VERSION} with Istio ambient integration enabled..."
   helm upgrade --install kgateway oci://cr.kgateway.dev/kgateway-dev/charts/kgateway \
     --version "$KGATEWAY_VERSION" \
     --namespace kgateway-system \
     --kube-context "$KUBECTL_CONTEXT" \
-    --set controller.extraEnv.KGW_ENABLE_ISTIO_INTEGRATION=true
+    --set controller.extraEnv.KGW_ENABLE_ISTIO_INTEGRATION=true \
+    --set waypoint.enabled=true
 
   kubectl "${KCTX[@]}" -n kgateway-system wait deploy/kgateway --for=condition=Available --timeout=180s
   wait_for 60 gatewayclass_accepted

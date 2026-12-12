@@ -1,7 +1,9 @@
 # Stand-in workloads for the Hail spike: the spike-app namespace (ambient,
 # with a namespace waypoint and ingress-through-waypoint enabled), its
 # echo/pricing/matching/relay services, curl clients in spike-app and
-# spike-rogue, and the kgateway Gateway + HTTPRoute fronting them.
+# spike-rogue, and the kgateway Gateway fronting them (its HTTPRoute lives in
+# hack/spike/manifests/ingress-jwt.yaml -- see the comment by the Gateway
+# below).
 #
 # Every image ref below is a PLACEHOLDER substituted at apply time (see
 # hack/spike/deploy-workloads.sh): ECHO_IMAGE_PLACEHOLDER, NGINX_IMAGE_PLACEHOLDER
@@ -26,7 +28,11 @@ metadata:
 ---
 # Namespace waypoint: every ambient-enrolled workload in spike-app (and
 # kgateway's own ingress into it, via ingress-use-waypoint) is proxied
-# through this waypoint.
+# through this waypoint. Left at the default istio.io/waypoint-for: service
+# scope -- kgateway's own KGW_INGRESS_USE_WAYPOINTS setting (hack/spike/up.sh)
+# makes its Envoy address the Service ClusterIP for ingress-use-waypoint=true
+# backends, so "service" scope is sufficient; see task-3-report.md for why an
+# earlier "all" (workload-scope) attempt was a workaround, not the fix.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -475,34 +481,8 @@ spec:
     - name: http
       port: 80
       protocol: HTTP
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: spike-gw-routes
-  namespace: spike-app
-spec:
-  parentRefs:
-    - name: spike-gw
-  rules:
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /echo
-      backendRefs:
-        - name: echo
-          port: 80
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /ops
-      backendRefs:
-        - name: echo
-          port: 80
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /hop
-      backendRefs:
-        - name: relay
-          port: 80
+# The spike-gw-routes HTTPRoute (its /echo, /ops, /hop rules) lives solely in
+# hack/spike/manifests/ingress-jwt.yaml, applied right after this file by
+# deploy-workloads.sh: that's its one owner, so the JWT TrafficPolicy
+# ExtensionRef filters on /echo and /ops can't be clobbered by a plain
+# re-apply of this file.

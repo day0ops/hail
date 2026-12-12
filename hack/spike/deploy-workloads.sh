@@ -48,6 +48,14 @@ echo "Generating and applying the jwks-content ConfigMap from jwtgen -jwks..."
       --from-file=jwks.json=/dev/stdin --dry-run=client -o yaml \
   | kubectl "${KCTX[@]}" apply -f -
 
+# Applied after the JWKS ConfigMap above, since its GatewayExtension's
+# remote JWKS fetch needs the jwks Service already serving it. This is the
+# sole owner of the spike-gw-routes HTTPRoute (see the comment in
+# workloads.yaml) so a later re-run of this script can't drop its JWT
+# TrafficPolicy filters.
+echo "Applying the JWT ingress policy (spike-gw-routes, JWT auth, RBAC)..."
+kubectl "${KCTX[@]}" apply -f "$SCRIPT_DIR/manifests/ingress-jwt.yaml"
+
 # Force a fresh pull of relay's image: it's always tagged "latest" in kind's
 # local image store, so an edit to relay's source needs its pod recreated
 # even though the tag string in the Deployment spec never changes.

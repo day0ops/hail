@@ -6,10 +6,17 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source=hack/spike/lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
 KCTX=(--context "$KUBECTL_CONTEXT")
+JWTGEN="$REPO_ROOT/bin/jwtgen"
+
+if [[ ! -x "$JWTGEN" ]]; then
+  echo "error: $JWTGEN not found or not executable; run hack/spike/images.sh (or make spike-workloads) first" >&2
+  exit 1
+fi
 
 # All pods in the spike namespaces are Ready (the "bad" matching pod has no
 # readiness probe tied to its 503 response, so it counts as Ready too).
@@ -29,17 +36,21 @@ for ns in spike-app spike-rogue; do
   fi
 done
 
-# curl localhost:8080/echo through kgateway's HTTPRoute returns 200 with JSON.
+# curl localhost:8080/echo through kgateway's HTTPRoute returns 200 with
+# JSON. /echo requires a valid rider JWT once
+# hack/spike/manifests/ingress-jwt.yaml is applied (hack/spike/check-02-jwt.sh
+# covers the JWT enforcement itself), so this sends one too.
 echo_check() {
-  local body
-  body=$(curl -sf -o - -w '' http://localhost:8080/echo) || return 1
+  local token body
+  token=$("$JWTGEN" -sub rider-1 -tier beta)
+  body=$(curl -sf -o - -w '' http://localhost:8080/echo -H "Authorization: Bearer $token") || return 1
   echo "$body" | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null 2>&1
 }
 
 if wait_for 30 echo_check; then
-  pass "GET localhost:8080/echo returns 200 with a JSON body"
+  pass "GET localhost:8080/echo with a valid token returns 200 with a JSON body"
 else
-  fail "GET localhost:8080/echo did not return 200 with a JSON body"
+  fail "GET localhost:8080/echo with a valid token did not return 200 with a JSON body"
 fi
 
 # in_client spike-app curl pricing returns the VERSION: v1 response header.
