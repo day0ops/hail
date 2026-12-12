@@ -1,0 +1,6 @@
+docs/superpowers/
+.superpowers/
+.playwright-mcp/
+bin/
+dist/
+node_modules/
