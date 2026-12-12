@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Shared helpers for hack scripts (the app install and the spike): kind
+# provider detection, ko installation and cluster creation. Sourced, never
+# executed. Callers set BIN_DIR and REPO_ROOT where noted.
+
+CLUSTER_NAME="${CLUSTER_NAME:-hail}"
+
+# detect_kind_provider
+# Honors a caller-set KIND_EXPERIMENTAL_PROVIDER as-is (e.g. set by the
+# Makefile or a CI environment). Otherwise auto-detects: if the `docker` CLI
+# on this host is actually talking to a podman machine's Docker-compatible
+# socket (common on macOS podman setups), kind's default "docker" provider
+# fails to create nodes ("requires setting systemd property Delegate=yes"),
+# so select the podman provider instead. Plain Docker hosts are left on
+# kind's default. Exports KIND_EXPERIMENTAL_PROVIDER and sets CONTAINER_CLI
+# to whichever CLI that provider actually drives, for callers that need to
+# inspect kind's node containers directly.
+detect_kind_provider() {
+  if [[ -z "${KIND_EXPERIMENTAL_PROVIDER:-}" ]]; then
+    # Capture into a variable rather than piping into grep: under
+    # `pipefail`, `docker version | grep -q ...` can make the pipeline exit
+    # non-zero even on a match, because grep -q can exit (and close its
+    # stdin) before `docker version` finishes writing, which kills docker
+    # with SIGPIPE and pipefail reports that exit status instead.
+    local docker_info
+    docker_info="$(docker version 2>/dev/null || true)"
+    if [[ "$docker_info" == *"Podman Engine"* ]]; then
+      KIND_EXPERIMENTAL_PROVIDER=podman
+    fi
+  fi
+  export KIND_EXPERIMENTAL_PROVIDER
+  if [[ "${KIND_EXPERIMENTAL_PROVIDER:-}" == "podman" ]]; then
+    CONTAINER_CLI=podman
+  else
+    CONTAINER_CLI=docker
+  fi
+}
+
+install_ko() {
+  if [[ -x "$BIN_DIR/ko" ]]; then
+    local have
+    have="$("$BIN_DIR/ko" version 2>/dev/null || true)"
+    if [[ "$have" == "${KO_VERSION#v}" ]]; then
+      echo "ko $KO_VERSION already installed in $BIN_DIR"
+      return
+    fi
+  fi
+  echo "Installing ko $KO_VERSION into $BIN_DIR..."
+  GOBIN="$BIN_DIR" go install "github.com/google/ko@${KO_VERSION}"
+}
+
+go_arch() {
+  case "$(uname -m)" in
+    arm64|aarch64) echo "arm64" ;;
+    x86_64|amd64) echo "amd64" ;;
+    *) echo "unsupported arch for ko build: $(uname -m)" >&2; exit 1 ;;
+  esac
+}
+
+# ensure_cluster
+# Creates the kind cluster $CLUSTER_NAME from hack/kind.yaml with the pinned
+# node image, or checks that an existing one uses that image. Needs
+# REPO_ROOT and the versions.env variables.
+ensure_cluster() {
+  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
+    # The runtime normalizes the image reference (adds a docker.io/ prefix,
+    # drops the tag when a digest is present), so compare by digest only.
+    local node="${CLUSTER_NAME}-control-plane" current_image
+    current_image="$("$CONTAINER_CLI" inspect --format '{{.Config.Image}}' "$node" 2>/dev/null || true)"
+    if [[ -z "$current_image" ]]; then
+      echo "ERROR: kind cluster '$CLUSTER_NAME' exists but node container '$node' was not found via '$CONTAINER_CLI'." >&2
+      return 1
+    fi
+    if [[ "${current_image##*@}" != "${KIND_NODE_IMAGE##*@}" ]]; then
+      echo "ERROR: kind cluster '$CLUSTER_NAME' uses node image '$current_image', expected '$KIND_NODE_IMAGE'. Run 'make down' first." >&2
+      return 1
+    fi
+    echo "kind cluster '$CLUSTER_NAME' already exists."
+    return 0
+  fi
+  echo "Creating kind cluster '$CLUSTER_NAME' (node image: $KIND_NODE_IMAGE)..."
+  kind create cluster --name "$CLUSTER_NAME" --image "$KIND_NODE_IMAGE" --config "$REPO_ROOT/hack/kind.yaml"
+}

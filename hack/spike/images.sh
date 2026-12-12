@@ -22,27 +22,6 @@ detect_kind_provider
 mkdir -p "$BIN_DIR"
 export PATH="$BIN_DIR:$PATH"
 
-install_ko() {
-  if [[ -x "$BIN_DIR/ko" ]]; then
-    local have
-    have="$("$BIN_DIR/ko" version 2>/dev/null || true)"
-    if [[ "$have" == "${KO_VERSION#v}" ]]; then
-      echo "ko $KO_VERSION already installed in $BIN_DIR"
-      return
-    fi
-  fi
-  echo "Installing ko $KO_VERSION into $BIN_DIR..."
-  GOBIN="$BIN_DIR" go install "github.com/google/ko@${KO_VERSION}"
-}
-
-go_arch() {
-  case "$(uname -m)" in
-    arm64|aarch64) echo "arm64" ;;
-    x86_64|amd64) echo "amd64" ;;
-    *) echo "unsupported arch for ko build: $(uname -m)" >&2; exit 1 ;;
-  esac
-}
-
 build_relay_image() {
   echo "Building relay and loading it into kind cluster '$CLUSTER_NAME'..."
   # ko's "kind.local" repo loads the image straight into every node of

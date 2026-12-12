@@ -8,6 +8,9 @@ set -uo pipefail
 CLUSTER_NAME="${CLUSTER_NAME:-hail-spike}"
 KUBECTL_CONTEXT="${KUBECTL_CONTEXT:-kind-${CLUSTER_NAME}}"
 
+# shellcheck source=hack/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
 # Tracks whether any assertion in the current script has failed, so the
 # script can exit non-zero after reporting every PASS/FAIL line.
 SPIKE_FAILED=0
@@ -49,35 +52,4 @@ in_client() {
     return 1
   fi
   kubectl --context "$KUBECTL_CONTEXT" -n "$ns" exec "$pod" -- "$@"
-}
-
-# detect_kind_provider
-# Honors a caller-set KIND_EXPERIMENTAL_PROVIDER as-is (e.g. set by the
-# Makefile or a CI environment). Otherwise auto-detects: if the `docker` CLI
-# on this host is actually talking to a podman machine's Docker-compatible
-# socket (common on macOS podman setups), kind's default "docker" provider
-# fails to create nodes ("requires setting systemd property Delegate=yes"),
-# so select the podman provider instead. Plain Docker hosts are left on
-# kind's default. Exports KIND_EXPERIMENTAL_PROVIDER and sets CONTAINER_CLI
-# to whichever CLI that provider actually drives, for callers that need to
-# inspect kind's node containers directly.
-detect_kind_provider() {
-  if [[ -z "${KIND_EXPERIMENTAL_PROVIDER:-}" ]]; then
-    # Capture into a variable rather than piping into grep: under
-    # `pipefail`, `docker version | grep -q ...` can make the pipeline exit
-    # non-zero even on a match, because grep -q can exit (and close its
-    # stdin) before `docker version` finishes writing, which kills docker
-    # with SIGPIPE and pipefail reports that exit status instead.
-    local docker_info
-    docker_info="$(docker version 2>/dev/null || true)"
-    if [[ "$docker_info" == *"Podman Engine"* ]]; then
-      KIND_EXPERIMENTAL_PROVIDER=podman
-    fi
-  fi
-  export KIND_EXPERIMENTAL_PROVIDER
-  if [[ "${KIND_EXPERIMENTAL_PROVIDER:-}" == "podman" ]]; then
-    CONTAINER_CLI=podman
-  else
-    CONTAINER_CLI=docker
-  fi
 }

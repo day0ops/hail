@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: test test-integration lint image-osrm spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: test test-integration lint image-osrm images up down e2e spike-up spike-down spike-images spike-workloads spike-check
 
 test:
 	go test ./...
@@ -46,6 +46,21 @@ image-osrm:
 		-t hail-osrm:dev \
 		-f images/osrm/Dockerfile \
 		images/osrm
+
+# Builds every service with ko and loads the images, plus hail-osrm:dev,
+# into the kind cluster (created if missing).
+images:
+	hack/images.sh
+
+up:
+	hack/up.sh
+
+down:
+	hack/down.sh
+
+# Needs `make up`; drives the deployed ride loop through port-forwards.
+e2e:
+	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 15m
 
 spike-up:
 	hack/spike/up.sh

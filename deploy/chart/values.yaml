@@ -1,0 +1,156 @@
+# Service images are <registry>/hail-<app>:<tag>; an empty tag means
+# appVersion.
+image:
+  registry: ghcr.io/day0ops
+  tag: ""
+  pullPolicy: IfNotPresent
+
+namespaces:
+  # The app namespace is the release namespace.
+  infra: rideshare-infra
+  external: external
+
+# Shared by every service that signs or verifies quotes (trip-service).
+# Empty generates 48 random characters on first install and keeps them on
+# upgrade. An explicit value must be at least 32 bytes.
+quoteKey: ""
+
+osrm:
+  image:
+    repository: ghcr.io/day0ops/hail-osrm
+    # Empty means appVersion.
+    tag: ""
+
+# Applied to every service unless it sets its own.
+defaultResources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    memory: 256Mi
+
+# Per workload: ns is app, infra or external; app and version label the
+# pods; alias adds a second Service of that name; strategy sets the Deployment
+# update strategy type; env values are templates.
+services:
+  trip-service:
+    ns: app
+    replicas: 2
+    secretEnv: [QUOTE_KEY]
+    env:
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      PRICING_URL: "http://pricing.{{ .Release.Namespace }}"
+  query-service:
+    ns: app
+    replicas: 2
+    env:
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+  pricing-v1:
+    ns: app
+    app: pricing
+    version: v1
+    alias: pricing
+    replicas: 1
+    env:
+      VERSION: v1
+  pricing-v2:
+    ns: app
+    app: pricing
+    version: v2
+    replicas: 1
+    env:
+      VERSION: v2
+  matching-v1:
+    ns: app
+    app: matching
+    version: v1
+    alias: matching
+    replicas: 3
+    adminPort: 9090
+    env:
+      VERSION: v1
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      OSRM_URL: "{{ tpl .Values.osrmURL . }}"
+      ADMIN_PORT: "9090"
+  matching-v2:
+    ns: app
+    app: matching
+    version: v2
+    replicas: 1
+    adminPort: 9090
+    env:
+      VERSION: v2
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      OSRM_URL: "{{ tpl .Values.osrmURL . }}"
+      ADMIN_PORT: "9090"
+  dispatch:
+    ns: app
+    replicas: 1
+    # 10s HTTP shutdown plus the 30s drain of in-flight sagas.
+    terminationGracePeriodSeconds: 45
+    env:
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      MATCHING_URL: "http://matching.{{ .Release.Namespace }}"
+      TRIP_URL: "http://trip-service.{{ .Release.Namespace }}"
+  payment:
+    ns: app
+    replicas: 1
+    # 10s HTTP shutdown plus the 30s drain of in-flight captures.
+    terminationGracePeriodSeconds: 45
+    env:
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      PROVIDER_URL: "http://payment-provider.{{ .Values.namespaces.external }}"
+  driver-simulator:
+    ns: app
+    replicas: 1
+    # Singleton: two fleets would double-drive the same trips.
+    strategy: Recreate
+    env:
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      OSRM_URL: "{{ tpl .Values.osrmURL . }}"
+      TRIP_URL: "http://trip-service.{{ .Release.Namespace }}"
+  rider-simulator:
+    ns: app
+    replicas: 1
+    # Singleton: two would double the configured rider load.
+    strategy: Recreate
+    env:
+      TRIP_URL: "http://trip-service.{{ .Release.Namespace }}"
+      QUERY_URL: "http://query-service.{{ .Release.Namespace }}"
+      BROWSE_QPS: "10"
+  payment-provider:
+    ns: external
+    replicas: 1
+    env:
+      FAIL_RATE: "0"
+
+# In-cluster endpoints shared by the service env above (templates).
+natsURL: "nats://nats.{{ .Values.namespaces.infra }}:4222"
+osrmURL: "http://osrm.{{ .Values.namespaces.infra }}"
+
+# Values under nats go to the vendored nats chart, except replicas: that is
+# the JetStream replication factor passed to services as NATS_REPLICAS. Raise
+# it together with nats.config.cluster.enabled and nats.config.cluster.replicas.
+nats:
+  replicas: 1
+  fullnameOverride: nats
+  namespaceOverride: rideshare-infra
+  config:
+    jetstream:
+      enabled: true
+      # The OPS stream is memory-backed; the server refuses it without a quota.
+      memoryStore:
+        enabled: true
+        maxSize: 256Mi
+      fileStore:
+        enabled: true
+        pvc:
+          enabled: true
+          size: 2Gi

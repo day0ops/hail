@@ -1,5 +1,5 @@
-# Shared kind cluster topology for the spike. Cluster name and node image are
-# passed by hack/spike/up.sh via --name/--image so this file stays env-agnostic.
+# Shared kind cluster topology. Cluster name and node image are
+# passed by the hack scripts via --name/--image so this file stays env-agnostic.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:

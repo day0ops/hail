@@ -1,0 +1,59 @@
+{{- $ns := .Values.namespaces.infra }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: osrm
+  namespace: {{ $ns }}
+  labels:
+    app: osrm
+    app.kubernetes.io/part-of: hail
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: osrm
+  template:
+    metadata:
+      labels:
+        app: osrm
+        app.kubernetes.io/part-of: hail
+    spec:
+      containers:
+        - name: osrm
+          image: {{ .Values.osrm.image.repository }}:{{ .Values.osrm.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: osrm
+  namespace: {{ $ns }}
+  labels:
+    app: osrm
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    app: osrm
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      appProtocol: http

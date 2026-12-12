@@ -1,0 +1,94 @@
+{{- range $name, $svc := .Values.services }}
+{{- $ns := include "hail.namespace" (dict "root" $ "ns" $svc.ns) }}
+{{- $selector := include "hail.selector" (dict "svc" $svc "name" $name) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $selector | nindent 4 }}
+    app.kubernetes.io/part-of: hail
+spec:
+  replicas: {{ $svc.replicas }}
+  {{- with $svc.strategy }}
+  strategy:
+    type: {{ . }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $selector | nindent 8 }}
+        app.kubernetes.io/part-of: hail
+    spec:
+      terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds | default 30 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $.Values.image.registry }}/hail-{{ $svc.app | default $name }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+            {{- if $svc.adminPort }}
+            - name: admin
+              containerPort: {{ $svc.adminPort }}
+            {{- end }}
+          env:
+            - name: PORT
+              value: "8080"
+            {{- range $k, $v := $svc.env }}
+            - name: {{ $k }}
+              value: {{ tpl $v $ | quote }}
+            {{- end }}
+            {{- range $svc.secretEnv }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: quote-key
+                  key: {{ . }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- ($svc.resources | default $.Values.defaultResources) | toYaml | nindent 12 }}
+---
+{{- range (list $name $svc.alias) }}
+{{- if . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $selector | nindent 4 }}
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    {{- $selector | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      appProtocol: http
+    {{- if $svc.adminPort }}
+    - name: admin
+      port: {{ $svc.adminPort }}
+      targetPort: admin
+      appProtocol: http
+    {{- end }}
+---
+{{- end }}
+{{- end }}
+{{- end }}
