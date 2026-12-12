@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: test test-integration lint spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: test test-integration lint image-osrm spike-up spike-down spike-images spike-workloads spike-check
 
 test:
 	go test ./...
@@ -25,6 +25,27 @@ test-integration:
 
 lint:
 	golangci-lint run ./...
+
+# Builds the OSRM routing image (images/osrm) from the pinned San Francisco
+# extract (images/osrm/extract.env) and the pinned OSRM base image
+# (deploy/platform/versions.env). CONTAINER_CLI overrides the container CLI
+# used (defaults to podman if present, else docker).
+CONTAINER_CLI ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
+
+image-osrm:
+	set -a; \
+	source deploy/platform/versions.env; \
+	source images/osrm/extract.env; \
+	set +a; \
+	$(CONTAINER_CLI) build \
+		--build-arg OSRM_IMAGE="$$OSRM_IMAGE" \
+		--build-arg DEBIAN_IMAGE="$$DEBIAN_IMAGE" \
+		--build-arg EXTRACT_URL="$$EXTRACT_URL" \
+		--build-arg EXTRACT_SHA256="$$EXTRACT_SHA256" \
+		--build-arg SF_BBOX="$$SF_BBOX" \
+		-t hail-osrm:dev \
+		-f images/osrm/Dockerfile \
+		images/osrm
 
 spike-up:
 	hack/spike/up.sh
