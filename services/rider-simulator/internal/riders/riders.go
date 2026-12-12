@@ -1,0 +1,496 @@
+// Package riders simulates the rider population: a fixed set of riders that
+// keep a bounded number of trips active, plus unsampled "browsing" quote
+// traffic.
+package riders
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/rand"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/day0ops/hail/pkg/api"
+	"github.com/day0ops/hail/pkg/events"
+	"github.com/day0ops/hail/pkg/geo"
+	"github.com/day0ops/hail/pkg/httpx"
+)
+
+// Simulation parameters.
+const (
+	defaultRiders    = 20
+	defaultBrowseQPS = 20
+	minActive        = 10
+	maxActive        = 15
+	retargetEvery    = 60 * time.Second
+	minTripMeters    = 1500
+	pollEvery        = 2 * time.Second
+	minIdle          = 5 * time.Second
+	maxIdle          = 20 * time.Second
+	errorBackoff     = 3 * time.Second
+	// giveUpAfter matches the active_rides TTL: past it the reservation has
+	// expired and waiting on the trip is pointless.
+	giveUpAfter = 10 * time.Minute
+	// maxBrowseInFlight bounds concurrent browse requests so a slow
+	// trip-service sheds browse load instead of accumulating goroutines.
+	maxBrowseInFlight = 64
+	maxBodyBytes      = 1 << 20
+	browseLogEvery    = 30 * time.Second
+)
+
+const (
+	riderIDPrefix = "sim-rider-"
+	betaEvery     = 3
+)
+
+// Identity stamps a request with the identity of simulated rider riderIndex
+// (0-based).
+type Identity interface {
+	Apply(req *http.Request, riderIndex int)
+}
+
+// DirectIdentity sets the x-rider-id/x-rider-tier headers directly, for
+// calling services without a gateway. Rider N (1-based) is beta when N is
+// divisible by 3.
+type DirectIdentity struct{}
+
+// Apply implements Identity.
+func (DirectIdentity) Apply(req *http.Request, riderIndex int) {
+	n := riderIndex + 1
+	tier := "standard"
+	if n%betaEvery == 0 {
+		tier = "beta"
+	}
+	httpx.WithRider(req, httpx.Rider{ID: fmt.Sprintf("%s%02d", riderIDPrefix, n), Tier: tier})
+}
+
+// Config configures a Simulator. TripURL and QueryURL are required; every
+// other zero value takes a default.
+type Config struct {
+	TripURL  string
+	QueryURL string
+	// BrowseQPS is the browsing quote rate; 0 disables browsing.
+	BrowseQPS int
+	// Riders is the simulated rider count (default 20).
+	Riders   int
+	HTTP     *http.Client
+	Identity Identity
+	Rand     *rand.Rand
+	Now      func() time.Time
+	// Sleep waits for d or until ctx is done, returning ctx's error then.
+	Sleep func(ctx context.Context, d time.Duration) error
+	// Tick returns a channel firing every d and a stop func.
+	Tick func(d time.Duration) (<-chan time.Time, func())
+}
+
+// Simulator drives the simulated riders.
+type Simulator struct {
+	cfg  Config
+	gate *gate
+	// browseLog throttles browse failure logging.
+	browseLog *throttle
+}
+
+// New validates cfg, fills defaults and returns a Simulator.
+func New(cfg Config) (*Simulator, error) {
+	if cfg.TripURL == "" || cfg.QueryURL == "" {
+		return nil, errors.New("riders: TripURL and QueryURL are required")
+	}
+	if cfg.BrowseQPS < 0 {
+		return nil, fmt.Errorf("riders: BrowseQPS must be >= 0, got %d", cfg.BrowseQPS)
+	}
+	if cfg.Riders == 0 {
+		cfg.Riders = defaultRiders
+	}
+	if cfg.Riders < 0 {
+		return nil, fmt.Errorf("riders: Riders must be >= 0, got %d", cfg.Riders)
+	}
+	if cfg.HTTP == nil {
+		cfg.HTTP = httpx.Client()
+	}
+	if cfg.Identity == nil {
+		cfg.Identity = DirectIdentity{}
+	}
+	if cfg.Rand == nil {
+		cfg.Rand = rand.New(rand.NewSource(time.Now().UnixNano()))
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Sleep == nil {
+		cfg.Sleep = sleepCtx
+	}
+	if cfg.Tick == nil {
+		cfg.Tick = realTick
+	}
+	return &Simulator{cfg: cfg, gate: newGate(), browseLog: &throttle{now: cfg.Now, every: browseLogEvery}}, nil
+}
+
+// ParseBrowseQPS parses the BROWSE_QPS value: empty means the default of 20,
+// otherwise it must be an integer of 0 or more.
+func ParseBrowseQPS(v string) (int, error) {
+	if v == "" {
+		return defaultBrowseQPS, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("riders: BROWSE_QPS: %w", err)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("riders: BROWSE_QPS must be >= 0, got %d", n)
+	}
+	return n, nil
+}
+
+// Run starts the riders and the browse traffic and blocks until ctx is done.
+func (s *Simulator) Run(ctx context.Context) error {
+	var wg sync.WaitGroup
+	spawn := func(f func(*rand.Rand)) {
+		// Each goroutine gets its own source: *rand.Rand is not safe for
+		// concurrent use.
+		rng := rand.New(rand.NewSource(s.cfg.Rand.Int63()))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f(rng)
+		}()
+	}
+
+	s.gate.setTarget(minActive + s.cfg.Rand.Intn(maxActive-minActive+1))
+	spawn(func(rng *rand.Rand) { s.retarget(ctx, rng) })
+	for i := range s.cfg.Riders {
+		spawn(func(rng *rand.Rand) { s.runRider(ctx, i, rng) })
+	}
+	if s.cfg.BrowseQPS > 0 {
+		spawn(func(rng *rand.Rand) { s.browse(ctx, rng) })
+	}
+	wg.Wait()
+	return nil
+}
+
+// retarget re-picks the active trip target periodically.
+func (s *Simulator) retarget(ctx context.Context, rng *rand.Rand) {
+	for s.cfg.Sleep(ctx, retargetEvery) == nil {
+		s.gate.setTarget(minActive + rng.Intn(maxActive-minActive+1))
+	}
+}
+
+// runRider loops one rider through its ride cycle until ctx is done.
+func (s *Simulator) runRider(ctx context.Context, idx int, rng *rand.Rand) {
+	for ctx.Err() == nil {
+		if s.gate.acquire(ctx) != nil {
+			return
+		}
+		err := s.ride(ctx, idx, rng)
+		s.gate.release()
+
+		pause := minIdle + time.Duration(rng.Int63n(int64(maxIdle-minIdle)))
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("rider-simulator: rider %d: %v", idx+1, err)
+			pause = errorBackoff + time.Duration(rng.Int63n(int64(errorBackoff)))
+		}
+		if s.cfg.Sleep(ctx, pause) != nil {
+			return
+		}
+	}
+}
+
+type tripRef struct {
+	ID    string        `json:"id"`
+	State api.TripState `json:"state"`
+}
+
+// conflictResponse is trip-service's 409 body: the shared error plus the
+// trip already holding the rider's reservation.
+type conflictResponse struct {
+	httpx.ErrorBody
+	Trip *tripRef `json:"trip"`
+}
+
+type riderView struct {
+	Trip *tripRef `json:"trip"`
+}
+
+// ride runs one quote, book and wait cycle. It returns nil when the cycle
+// ended normally or the wait was given up.
+func (s *Simulator) ride(ctx context.Context, idx int, rng *rand.Rand) error {
+	pickup, dropoff := pickPair(rng)
+	status, body, err := s.post(ctx, idx, s.cfg.TripURL+"/quotes", api.QuoteRequest{Pickup: pickup, Dropoff: dropoff}, "")
+	if err != nil {
+		return fmt.Errorf("quote: %w", err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("quote: status %d", status)
+	}
+	var q api.QuoteResponse
+	if err := json.Unmarshal(body, &q); err != nil {
+		return fmt.Errorf("quote: decode: %w", err)
+	}
+
+	id, err := uuid.NewRandomFromReader(rng)
+	if err != nil {
+		return fmt.Errorf("new trip id: %w", err)
+	}
+	tripID := id.String()
+	status, body, err = s.post(ctx, idx, s.cfg.TripURL+"/rides", api.BookRequest{TripID: tripID, QuoteToken: q.QuoteToken}, "")
+	if err != nil {
+		return fmt.Errorf("book: %w", err)
+	}
+	switch status {
+	case http.StatusOK:
+	case http.StatusConflict:
+		var c conflictResponse
+		if err := json.Unmarshal(body, &c); err != nil || c.Error.Code != "ride_active" {
+			return fmt.Errorf("book: unexpected 409: %s", body)
+		}
+		if c.Trip != nil && c.Trip.ID != "" {
+			tripID = c.Trip.ID
+		} else if tripID, err = s.currentTripID(ctx, idx); err != nil {
+			return fmt.Errorf("book: find active trip: %w", err)
+		}
+	default:
+		return fmt.Errorf("book: status %d", status)
+	}
+	return s.waitTerminal(ctx, idx, tripID)
+}
+
+// currentTripID returns the id of the rider's most recent trip.
+func (s *Simulator) currentTripID(ctx context.Context, idx int) (string, error) {
+	t, err := s.myTrip(ctx, idx)
+	if err != nil {
+		return "", err
+	}
+	if t == nil {
+		return "", errors.New("no trip found")
+	}
+	return t.ID, nil
+}
+
+// myTrip returns the rider's most recent trip, nil when it has none.
+func (s *Simulator) myTrip(ctx context.Context, idx int) (*tripRef, error) {
+	status, body, err := s.do(ctx, idx, http.MethodGet, s.cfg.QueryURL+"/me/trip", nil, "")
+	if err != nil {
+		return nil, fmt.Errorf("get /me/trip: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("get /me/trip: status %d", status)
+	}
+	var v riderView
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, fmt.Errorf("get /me/trip: decode: %w", err)
+	}
+	return v.Trip, nil
+}
+
+// waitTerminal polls until trip tripID is terminal, or gives up after
+// giveUpAfter.
+func (s *Simulator) waitTerminal(ctx context.Context, idx int, tripID string) error {
+	deadline := s.cfg.Now().Add(giveUpAfter)
+	for {
+		t, err := s.myTrip(ctx, idx)
+		if err != nil {
+			return err
+		}
+		if t != nil && t.ID == tripID && t.State.Terminal() {
+			return nil
+		}
+		if !s.cfg.Now().Before(deadline) {
+			log.Printf("rider-simulator: rider %d: gave up waiting for trip %s", idx+1, tripID)
+			return nil
+		}
+		if err := s.cfg.Sleep(ctx, pollEvery); err != nil {
+			return err
+		}
+	}
+}
+
+// pickPair draws a pickup and drop-off at least minTripMeters apart.
+func pickPair(rng *rand.Rand) (events.Place, events.Place) {
+	pickup := geo.RandomPoint(rng)
+	for {
+		dropoff := geo.RandomPoint(rng)
+		if geo.HaversineMeters(pickup, dropoff) >= minTripMeters {
+			return pickup, dropoff
+		}
+	}
+}
+
+// browse sends unsampled quote traffic at BrowseQPS until ctx is done.
+func (s *Simulator) browse(ctx context.Context, rng *rand.Rand) {
+	ticks, stop := s.cfg.Tick(max(time.Second/time.Duration(s.cfg.BrowseQPS), time.Nanosecond))
+	defer stop()
+	inFlight := make(chan struct{}, maxBrowseInFlight)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+		}
+		idx := rng.Intn(s.cfg.Riders)
+		pickup, dropoff := pickPair(rng)
+		tp := traceparent(rng)
+		select {
+		case inFlight <- struct{}{}:
+		default:
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-inFlight }()
+			status, _, err := s.post(ctx, idx, s.cfg.TripURL+"/quotes", api.QuoteRequest{Pickup: pickup, Dropoff: dropoff}, tp)
+			if err == nil && status != http.StatusOK {
+				err = fmt.Errorf("status %d", status)
+			}
+			if err != nil && ctx.Err() == nil && s.browseLog.allow() {
+				log.Printf("rider-simulator: browse quote failed: %v", err)
+			}
+		}()
+	}
+}
+
+// traceparent returns a W3C traceparent with random non-zero ids and the
+// sampled flag cleared, so the mesh never samples browsing traffic.
+func traceparent(rng *rand.Rand) string {
+	return fmt.Sprintf("00-%016x%016x-%016x-00", nonZero(rng), nonZero(rng), nonZero(rng))
+}
+
+func nonZero(rng *rand.Rand) uint64 {
+	for {
+		if v := rng.Uint64(); v != 0 {
+			return v
+		}
+	}
+}
+
+// post sends a JSON POST on behalf of rider idx.
+func (s *Simulator) post(ctx context.Context, idx int, url string, payload any, traceparent string) (int, []byte, error) {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, fmt.Errorf("encode request: %w", err)
+	}
+	return s.do(ctx, idx, http.MethodPost, url, b, traceparent)
+}
+
+// do sends a request on behalf of rider idx and returns the status and body.
+func (s *Simulator) do(ctx context.Context, idx int, method, url string, body []byte, traceparent string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, fmt.Errorf("build request: %w", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if traceparent != "" {
+		req.Header.Set("traceparent", traceparent)
+	}
+	s.cfg.Identity.Apply(req, idx)
+	resp, err := s.cfg.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("send request: %w", err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return 0, nil, fmt.Errorf("read response: %w", err)
+	}
+	return resp.StatusCode, b, nil
+}
+
+// gate caps how many riders are active at once. Active runs from acquire to
+// release; the cap is a target that moves within [minActive, maxActive].
+type gate struct {
+	mu     sync.Mutex
+	active int
+	target int
+	// wake is closed and replaced whenever capacity may have opened up.
+	wake chan struct{}
+}
+
+func newGate() *gate { return &gate{wake: make(chan struct{})} }
+
+func (g *gate) wakeAll() {
+	close(g.wake)
+	g.wake = make(chan struct{})
+}
+
+func (g *gate) setTarget(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.target = n
+	g.wakeAll()
+}
+
+// acquire blocks until a slot is free or ctx is done.
+func (g *gate) acquire(ctx context.Context) error {
+	for {
+		g.mu.Lock()
+		if g.active < g.target {
+			g.active++
+			g.mu.Unlock()
+			return nil
+		}
+		wake := g.wake
+		g.mu.Unlock()
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (g *gate) release() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.active--
+	g.wakeAll()
+}
+
+// throttle allows at most one event per interval.
+type throttle struct {
+	mu    sync.Mutex
+	now   func() time.Time
+	every time.Duration
+	last  time.Time
+}
+
+func (t *throttle) allow() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if n := t.now(); t.last.IsZero() || n.Sub(t.last) >= t.every {
+		t.last = n
+		return true
+	}
+	return false
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func realTick(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
