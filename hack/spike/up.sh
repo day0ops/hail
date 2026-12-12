@@ -120,9 +120,17 @@ install_gateway_api_crds() {
 
 install_istio_ambient() {
   echo "Installing Istio ${ISTIO_VERSION} (ambient profile)..."
+  # The OpenTelemetry extensionProvider ("otel-tracing") is just a name and
+  # an OTLP endpoint in meshConfig; it's harmless to configure before Jaeger
+  # itself exists (hack/spike/manifests/tracing.yaml, applied by
+  # check-09-tracing.sh) -- nothing uses it until a Telemetry resource
+  # references the provider by name.
   istioctl install \
     --context "$KUBECTL_CONTEXT" \
     --set profile=ambient \
+    --set "meshConfig.extensionProviders[0].name=otel-tracing" \
+    --set "meshConfig.extensionProviders[0].opentelemetry.port=4317" \
+    --set "meshConfig.extensionProviders[0].opentelemetry.service=jaeger.spike-observability.svc.cluster.local" \
     --skip-confirmation
 }
 

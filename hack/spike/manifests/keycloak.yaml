@@ -1,0 +1,155 @@
+# Item 10: Keycloak, imported with a realm (`spike`) holding exactly the
+# two clients check-10-keycloak.sh needs -- a confidential client for direct
+# grant, and a service-account client scoped to realm-management's
+# manage-users role for the Admin API calls that create the guest user.
+# Applied and torn down by check-10-keycloak.sh.
+#
+# dev-file (H2) storage, so no Postgres. KEYCLOAK_IMAGE_PLACEHOLDER
+# is substituted from deploy/platform/versions.env (KEYCLOAK_VERSION) by the
+# check script, same pattern as every other *_IMAGE_PLACEHOLDER in
+# hack/spike/manifests.
+#
+# The two client secrets and the bootstrap admin password below are
+# test-only, for a disposable in-cluster Keycloak instance torn down at the
+# end of every check run (same pattern as hack/spike/jwtgen's committed test
+# signing key) -- never real credentials.
+#
+# Keycloak 26 constraints:
+# - spike-admin needs the "kc-admin-api" client scope in addition to (not
+#   instead of) the realm-management manage-users role, or the Admin API
+#   returns 401.
+# - a service account's realm-management role is assigned through
+#   RealmRepresentation.users[].clientRoles (keyed by serviceAccountClientId);
+#   ClientRepresentation itself has no such field.
+# - the declarative-user-profile component needs unmanagedAttributePolicy
+#   (here ADMIN_EDIT, so only admin-context writes can set the custom
+#   "guest" attribute), or user creation silently drops it.
+# - emailVerified: true and requiredActions: [] on user creation keep
+#   Keycloak from adding its own required actions (e.g. VERIFY_EMAIL), which
+#   would otherwise block the direct grant below.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spike-identity
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spike-realm
+  namespace: spike-identity
+data:
+  spike-realm.json: |
+    {
+      "realm": "spike",
+      "enabled": true,
+      "sslRequired": "none",
+      "verifyEmail": false,
+      "registrationEmailAsUsername": false,
+      "clients": [
+        {
+          "clientId": "spike-direct-grant",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "clientAuthenticatorType": "client-secret",
+          "secret": "spike-direct-grant-test-secret",
+          "standardFlowEnabled": false,
+          "directAccessGrantsEnabled": true,
+          "serviceAccountsEnabled": false
+        },
+        {
+          "clientId": "spike-admin",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "clientAuthenticatorType": "client-secret",
+          "secret": "spike-admin-test-secret",
+          "standardFlowEnabled": false,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": true,
+          "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email", "kc-admin-api"]
+        }
+      ],
+      "users": [
+        {
+          "username": "service-account-spike-admin",
+          "enabled": true,
+          "serviceAccountClientId": "spike-admin",
+          "clientRoles": {
+            "realm-management": ["manage-users"]
+          }
+        }
+      ],
+      "components": {
+        "org.keycloak.userprofile.UserProfileProvider": [
+          {
+            "providerId": "declarative-user-profile",
+            "config": {
+              "kc.user.profile.config": [
+                "{\"attributes\":[{\"name\":\"username\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]}},{\"name\":\"email\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]}},{\"name\":\"firstName\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]}},{\"name\":\"lastName\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]}}],\"unmanagedAttributePolicy\":\"ADMIN_EDIT\"}"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: spike-identity
+  labels:
+    app: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      containers:
+        - name: keycloak
+          image: KEYCLOAK_IMAGE_PLACEHOLDER
+          args: ["start-dev", "--import-realm"]
+          env:
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: "spike-admin-console"
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              value: "spike-admin-console-test-password"
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: health
+              containerPort: 9000
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 3
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+      volumes:
+        - name: realm
+          configMap:
+            name: spike-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: spike-identity
+spec:
+  selector:
+    app: keycloak
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

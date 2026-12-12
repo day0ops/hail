@@ -1,0 +1,150 @@
+# Item 9: mesh-generated tracing. The Istio extensionProviders entry that
+# points at this Jaeger (see hack/spike/up.sh) has to exist before any
+# workload is told to use it, but it's harmless on a cluster where Jaeger
+# itself isn't deployed yet -- it's just unused meshConfig until something
+# (the Telemetry resource below) turns tracing on. So this file owns
+# everything else: Jaeger itself, the mesh-wide Telemetry resource (waypoint
+# spans), and kgateway's own ListenerPolicy (ingress spans) pointing at the
+# same OTLP endpoint. Applied and torn down by check-09-tracing.sh.
+#
+# JAEGER_IMAGE_PLACEHOLDER is substituted from deploy/platform/versions.env
+# (JAEGER_VERSION) by the check script, same pattern as every other
+# *_IMAGE_PLACEHOLDER in hack/spike/manifests.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spike-observability
+---
+# Jaeger's all-in-one bundles collector, query and in-memory storage in one
+# process. Its built-in config (cmd/jaeger/internal/all-in-one.yaml, baked
+# into the image) already sets a max trace count (memory storage, 100000
+# traces) and listens for OTLP on 4317 (gRPC)/4318 (HTTP); this manifest does
+# not override that config, only JAEGER_LISTEN_HOST (to move the bind
+# address from localhost to 0.0.0.0 so the container's ports are reachable
+# from other pods) -- so the trace cap is whatever JAEGER_IMAGE_PLACEHOLDER's
+# built-in all-in-one.yaml says, and a JAEGER_VERSION bump could change it
+# silently.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: spike-observability
+  labels:
+    app: jaeger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jaeger
+  template:
+    metadata:
+      labels:
+        app: jaeger
+    spec:
+      containers:
+        - name: jaeger
+          image: JAEGER_IMAGE_PLACEHOLDER
+          env:
+            - name: JAEGER_LISTEN_HOST
+              value: "0.0.0.0"
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: query-http
+              containerPort: 16686
+          readinessProbe:
+            httpGet:
+              path: /
+              port: query-http
+            initialDelaySeconds: 2
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+  namespace: spike-observability
+spec:
+  selector:
+    app: jaeger
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+      # kgateway's ListenerPolicy sends traces to this port over gRPC;
+      # without appProtocol: grpc here, its Envoy cluster has no
+      # http2ProtocolOptions, defaults to HTTP/1.1, and every span export
+      # fails.
+      appProtocol: grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+    - name: query-http
+      port: 16686
+      targetPort: query-http
+---
+# kgateway's tracing ListenerPolicy (spike-app) sends spans straight to this
+# Service over gRPC/OTLP, cross-namespace; this ReferenceGrant is what makes
+# that reference admissible (see the kgateway tracing guide: skipping it
+# only works when the policy and the collector share a namespace, which
+# isn't the case here).
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-spike-app-tracing
+  namespace: spike-observability
+spec:
+  from:
+    - group: gateway.kgateway.dev
+      kind: ListenerPolicy
+      namespace: spike-app
+  to:
+    - group: ""
+      kind: Service
+      name: jaeger
+---
+# Mesh-wide: every waypoint (an Istio-proxy workload like any other) picks
+# this up, so east-west and ingress-through-waypoint hops both get a span.
+# randomSamplingPercentage only governs requests that arrive with no prior
+# sampling decision (see the field's own description in the Telemetry CRD);
+# see check-09-tracing.sh for whether that holds up against an already-"00"
+# traceparent in practice.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: mesh-default
+  namespace: istio-system
+spec:
+  tracing:
+    - providers:
+        - name: otel-tracing
+      randomSamplingPercentage: 100
+---
+# kgateway has no equivalent of the mesh's extensionProviders; its own
+# tracing config lives entirely in this ListenerPolicy, targeting the
+# ingress Gateway so every hop through spike-gw gets a span too.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: spike-gw-tracing
+  namespace: spike-app
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: spike-gw
+  default:
+    httpSettings:
+      tracing:
+        clientSampling: 100
+        randomSampling: 100
+        overallSampling: 100
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: jaeger
+                namespace: spike-observability
+                port: 4317

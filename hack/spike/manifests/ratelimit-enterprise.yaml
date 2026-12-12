@@ -1,0 +1,140 @@
+# Item 8: Solo Enterprise for kgateway's per-rider (JWT `sub`) rate limit on
+# /echo, applied by check-08-ratelimit.sh. Untested: written against the 2.4.x
+# docs and never run against a licensed cluster.
+#
+# Reuses the rider-jwt-provider GatewayExtension (ingress-jwt.yaml) to map
+# `sub` onto x-rider-id, which the RateLimitConfig keys on. It runs under a
+# separate enterprise-kgateway GatewayClass; the enterprise and OSS control
+# planes use distinct controller names, so they coexist.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spike-enterprise
+  labels:
+    istio.io/dataplane-mode: ambient
+---
+# ClusterIP: check-08 calls it from the spike-app curl pod, and kind maps
+# no host port for it.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayParameters
+metadata:
+  name: spike-gw-enterprise-params
+  namespace: spike-enterprise
+spec:
+  kube:
+    service:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: spike-gw-enterprise
+  namespace: spike-enterprise
+spec:
+  gatewayClassName: enterprise-kgateway
+  infrastructure:
+    parametersRef:
+      group: gateway.kgateway.dev
+      kind: GatewayParameters
+      name: spike-gw-enterprise-params
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+---
+# Cross-namespace ExtensionRef (this TrafficPolicy, in spike-enterprise, to
+# the rider-jwt-provider GatewayExtension in spike-app) likely needs this,
+# same pattern as tracing.yaml's ReferenceGrant for the cross-namespace
+# ListenerPolicy -> Service backendRef.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-spike-enterprise-jwt
+  namespace: spike-app
+spec:
+  from:
+    - group: gateway.kgateway.dev
+      kind: TrafficPolicy
+      namespace: spike-enterprise
+  to:
+    - group: gateway.kgateway.dev
+      kind: GatewayExtension
+      name: rider-jwt-provider
+---
+# Re-validates the JWT and maps `sub` -> x-rider-id, same as ingress-jwt.yaml's
+# rider-jwt TrafficPolicy, so a RateLimitConfig keyed on x-rider-id sees the
+# same value regardless of which Gateway (spike-gw or this one) the request
+# came through.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: rider-jwt-enterprise
+  namespace: spike-enterprise
+spec:
+  jwtAuth:
+    extensionRef:
+      name: rider-jwt-provider
+      namespace: spike-app
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spike-gw-enterprise-echo
+  namespace: spike-enterprise
+spec:
+  parentRefs:
+    - name: spike-gw-enterprise
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /echo
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt-enterprise
+      backendRefs:
+        - name: echo
+          namespace: spike-app
+          port: 80
+---
+# 5 requests/second per x-rider-id, keyed on the header the JWT TrafficPolicy
+# above sets from `sub`. Set-style API (docs.solo.io/kgateway/2.4.x/security/
+# ratelimit/global/set-style): one setDescriptor/setAction pair per unique
+# x-rider-id value.
+apiVersion: ratelimit.solo.io/v1alpha1
+kind: RateLimitConfig
+metadata:
+  name: spike-rider-ratelimit
+  namespace: spike-enterprise
+spec:
+  raw:
+    setDescriptors:
+      - simpleDescriptors:
+          - key: x-rider-id
+            value:
+        rateLimit:
+          requestsPerUnit: 5
+          unit: SECOND
+    rateLimits:
+      - setActions:
+          - requestHeaders:
+              descriptorKey: x-rider-id
+              headerName: x-rider-id
+---
+apiVersion: enterprisekgateway.solo.io/v1alpha1
+kind: EnterpriseKgatewayTrafficPolicy
+metadata:
+  name: spike-rider-ratelimit
+  namespace: spike-enterprise
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: spike-gw-enterprise
+  entRateLimit:
+    global:
+      rateLimitConfigRefs:
+        - name: spike-rider-ratelimit
