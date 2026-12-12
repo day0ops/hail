@@ -1,0 +1,508 @@
+# Stand-in workloads for the Hail spike: the spike-app namespace (ambient,
+# with a namespace waypoint and ingress-through-waypoint enabled), its
+# echo/pricing/matching/relay services, curl clients in spike-app and
+# spike-rogue, and the kgateway Gateway + HTTPRoute fronting them.
+#
+# Every image ref below is a PLACEHOLDER substituted at apply time (see
+# hack/spike/deploy-workloads.sh): ECHO_IMAGE_PLACEHOLDER, NGINX_IMAGE_PLACEHOLDER
+# and CURL_IMAGE_PLACEHOLDER come straight from deploy/platform/versions.env,
+# so the pin can't drift from what's actually deployed; RELAY_IMAGE_PLACEHOLDER
+# is the ref `ko build` just loaded into the kind cluster's nodes.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spike-app
+  labels:
+    istio.io/dataplane-mode: ambient
+    istio.io/use-waypoint: waypoint
+    istio.io/ingress-use-waypoint: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spike-rogue
+  labels:
+    istio.io/dataplane-mode: ambient
+---
+# Namespace waypoint: every ambient-enrolled workload in spike-app (and
+# kgateway's own ingress into it, via ingress-use-waypoint) is proxied
+# through this waypoint.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: waypoint
+  namespace: spike-app
+spec:
+  gatewayClassName: istio-waypoint
+  listeners:
+    - name: mesh
+      port: 15008
+      protocol: HBONE
+
+---
+# -------------------- echo --------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: echo
+  namespace: spike-app
+  labels:
+    app: echo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: echo
+  template:
+    metadata:
+      labels:
+        app: echo
+    spec:
+      containers:
+        - name: echo
+          image: ECHO_IMAGE_PLACEHOLDER
+          ports:
+            - containerPort: 8080
+          env:
+            - name: HTTP_PORT
+              value: "8080"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: echo
+  namespace: spike-app
+spec:
+  selector:
+    app: echo
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+
+---
+# -------------------- pricing --------------------
+# mendhak/http-https-echo has no way to add a custom response header, so
+# pricing-v1/v2 are instead a tiny nginx config (same pattern as matching's
+# "bad" pod below): a static JSON body plus `add_header VERSION`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pricing-v1-conf
+  namespace: spike-app
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      location / {
+        add_header VERSION v1 always;
+        default_type application/json;
+        return 200 '{"service":"pricing-v1","version":"v1"}';
+      }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pricing-v2-conf
+  namespace: spike-app
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      location / {
+        add_header VERSION v2 always;
+        default_type application/json;
+        return 200 '{"service":"pricing-v2","version":"v2"}';
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-v1
+  namespace: spike-app
+  labels:
+    app: pricing
+    version: v1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pricing
+      version: v1
+  template:
+    metadata:
+      labels:
+        app: pricing
+        version: v1
+    spec:
+      containers:
+        - name: pricing
+          image: NGINX_IMAGE_PLACEHOLDER
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+      volumes:
+        - name: conf
+          configMap:
+            name: pricing-v1-conf
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-v2
+  namespace: spike-app
+  labels:
+    app: pricing
+    version: v2
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pricing
+      version: v2
+  template:
+    metadata:
+      labels:
+        app: pricing
+        version: v2
+    spec:
+      containers:
+        - name: pricing
+          image: NGINX_IMAGE_PLACEHOLDER
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+      volumes:
+        - name: conf
+          configMap:
+            name: pricing-v2-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing
+  namespace: spike-app
+spec:
+  selector:
+    app: pricing
+    version: v1
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-v1
+  namespace: spike-app
+spec:
+  selector:
+    app: pricing
+    version: v1
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-v2
+  namespace: spike-app
+spec:
+  selector:
+    app: pricing
+    version: v2
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+
+---
+# -------------------- matching --------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: matching-bad-conf
+  namespace: spike-app
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      location / {
+        return 503 'bad backend';
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matching-good
+  namespace: spike-app
+  labels:
+    app: matching
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: matching
+      role: good
+  template:
+    metadata:
+      labels:
+        app: matching
+        role: good
+    spec:
+      containers:
+        - name: matching
+          image: ECHO_IMAGE_PLACEHOLDER
+          ports:
+            - containerPort: 8080
+          env:
+            - name: HTTP_PORT
+              value: "8080"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matching-bad
+  namespace: spike-app
+  labels:
+    app: matching
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: matching
+      role: bad
+  template:
+    metadata:
+      labels:
+        app: matching
+        role: bad
+    spec:
+      containers:
+        - name: matching
+          image: NGINX_IMAGE_PLACEHOLDER
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+      volumes:
+        - name: conf
+          configMap:
+            name: matching-bad-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: matching
+  namespace: spike-app
+spec:
+  selector:
+    app: matching
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matching-v2
+  namespace: spike-app
+  labels:
+    app: matching-v2
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: matching-v2
+  template:
+    metadata:
+      labels:
+        app: matching-v2
+    spec:
+      containers:
+        - name: matching-v2
+          image: ECHO_IMAGE_PLACEHOLDER
+          ports:
+            - containerPort: 8080
+          env:
+            - name: HTTP_PORT
+              value: "8080"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: matching-v2
+  namespace: spike-app
+spec:
+  selector:
+    app: matching-v2
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+
+---
+# -------------------- relay --------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay
+  namespace: spike-app
+  labels:
+    app: relay
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: relay
+  template:
+    metadata:
+      labels:
+        app: relay
+    spec:
+      containers:
+        - name: relay
+          image: RELAY_IMAGE_PLACEHOLDER
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: relay
+  namespace: spike-app
+spec:
+  selector:
+    app: relay
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+
+---
+# -------------------- curl clients --------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: curl
+  namespace: spike-app
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: curl
+  namespace: spike-app
+  labels:
+    app: curl
+spec:
+  serviceAccountName: curl
+  containers:
+    - name: curl
+      image: CURL_IMAGE_PLACEHOLDER
+      command: ["sleep", "infinity"]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: curl
+  namespace: spike-rogue
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: curl
+  namespace: spike-rogue
+  labels:
+    app: curl
+spec:
+  serviceAccountName: curl
+  containers:
+    - name: curl
+      image: CURL_IMAGE_PLACEHOLDER
+      command: ["sleep", "infinity"]
+
+---
+# -------------------- kgateway ingress --------------------
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayParameters
+metadata:
+  name: spike-gw-params
+  namespace: spike-app
+spec:
+  kube:
+    service:
+      type: NodePort
+      ports:
+        - port: 80
+          nodePort: 30080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: spike-gw
+  namespace: spike-app
+spec:
+  gatewayClassName: kgateway
+  infrastructure:
+    parametersRef:
+      group: gateway.kgateway.dev
+      kind: GatewayParameters
+      name: spike-gw-params
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spike-gw-routes
+  namespace: spike-app
+spec:
+  parentRefs:
+    - name: spike-gw
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /echo
+      backendRefs:
+        - name: echo
+          port: 80
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /ops
+      backendRefs:
+        - name: echo
+          port: 80
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /hop
+      backendRefs:
+        - name: relay
+          port: 80

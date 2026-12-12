@@ -4,13 +4,19 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: spike-up spike-down spike-check
+.PHONY: spike-up spike-down spike-images spike-workloads spike-check
 
 spike-up:
 	hack/spike/up.sh
 
 spike-down:
 	hack/spike/down.sh
+
+spike-images:
+	hack/spike/images.sh
+
+spike-workloads:
+	hack/spike/deploy-workloads.sh
 
 spike-check:
 	@status=0; \
