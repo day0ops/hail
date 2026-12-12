@@ -1,0 +1,26 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - unused
+    - revive
+  settings:
+    revive:
+      rules:
+        - name: exported
+    errcheck:
+      # Excludes Close on any io.Closer-typed value, module-wide: such errors
+      # are routinely unchecked across the Go ecosystem and carry no
+      # actionable information once the body has already been read.
+      exclude-functions:
+        - (io.Closer).Close
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

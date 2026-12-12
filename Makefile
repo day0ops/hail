@@ -4,7 +4,13 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: test lint spike-up spike-down spike-images spike-workloads spike-check
+
+test:
+	go test ./...
+
+lint:
+	golangci-lint run ./...
 
 spike-up:
 	hack/spike/up.sh
