@@ -1,0 +1,45 @@
+# Item 3: fault injection at the spike-app waypoint. A single VirtualService
+# on matching-v2, gated by request header rather than percentage splitting, so
+# one apply covers both the abort and the delay case the check needs without
+# the two fault rules racing each other:
+#   x-fault-test: abort -> 100% abort with 503 (Envoy's HTTPFault filter's
+#     default abort body is literally "fault filter abort", which is what
+#     check-03 asserts on so a plain host-level 503 from elsewhere can't pass)
+#   x-fault-test: delay -> 100% fixed 12s delay
+#   no header                -> normal routing, no fault
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: matching-v2-fault
+  namespace: spike-app
+spec:
+  hosts:
+    - matching-v2.spike-app.svc.cluster.local
+  http:
+    - match:
+        - headers:
+            x-fault-test:
+              exact: abort
+      fault:
+        abort:
+          percentage:
+            value: 100
+          httpStatus: 503
+      route:
+        - destination:
+            host: matching-v2.spike-app.svc.cluster.local
+    - match:
+        - headers:
+            x-fault-test:
+              exact: delay
+      fault:
+        delay:
+          percentage:
+            value: 100
+          fixedDelay: 12s
+      route:
+        - destination:
+            host: matching-v2.spike-app.svc.cluster.local
+    - route:
+        - destination:
+            host: matching-v2.spike-app.svc.cluster.local

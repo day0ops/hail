@@ -1,0 +1,27 @@
+# Item 5: request mirroring for pricing traffic through the spike-app
+# waypoint. A Gateway API HTTPRoute attached directly to the pricing Service
+# (parentRefs kind: Service, GAMMA east-west/mesh attachment), routing to
+# pricing-v1 and mirroring every request to pricing-v2 via the RequestMirror
+# filter. Mirrored responses are discarded by design, so the client only ever
+# sees pricing-v1's response.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: pricing-mirror
+  namespace: spike-app
+spec:
+  parentRefs:
+    - name: pricing
+      kind: Service
+      group: ""
+      port: 80
+  rules:
+    - backendRefs:
+        - name: pricing-v1
+          port: 80
+      filters:
+        - type: RequestMirror
+          requestMirror:
+            backendRef:
+              name: pricing-v2
+              port: 80

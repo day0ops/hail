@@ -1,0 +1,60 @@
+# Item 4: retries plus outlier detection for matching traffic through the
+# spike-app waypoint.
+#
+# Retries: a Gateway API HTTPRoute attached directly to the matching Service
+# (parentRefs kind: Service, the GAMMA east-west/mesh attachment the ambient
+# waypoint resolves -- see its status.parents[].conditions
+# type=ResolvedWaypoints). HTTPRoute retry works for 5xx (a status-code list);
+# reset-retry is unverified -- the experimental-channel HTTPRoute retry field
+# has no equivalent to Istio VirtualService's "5xx,reset" retryOn condition
+# string (no connection-reset condition at all), so codes below enumerates
+# the 5xx class instead. check-04-retries.sh records this as a gap, not as
+# "confirmed unnecessary": this spike's bad backend only ever returns 503, so
+# the gap happens not to affect this check's PASS, but a VirtualService +
+# DestinationRule combination for "5xx,reset" has not itself been tried here
+# -- it's the untested fallback if reset-retry is ever required.
+# backendRequest is HTTPRoute's per-try timeout equivalent; check-04 confirms
+# it becomes Envoy's perTryTimeout in the waypoint's own route config, but
+# does not exercise it against a live slow backend (see the check's comments
+# for why).
+#
+# Outlier detection has no Gateway API equivalent at all, so it's a
+# DestinationRule regardless of which API carries the retries.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: matching-retries
+  namespace: spike-app
+spec:
+  parentRefs:
+    - name: matching
+      kind: Service
+      group: ""
+      port: 80
+  rules:
+    - backendRefs:
+        - name: matching
+          port: 80
+      retry:
+        attempts: 3
+        codes:
+          - 500
+          - 502
+          - 503
+          - 504
+      timeouts:
+        backendRequest: 1s
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: matching-outlier
+  namespace: spike-app
+spec:
+  host: matching.spike-app.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 100
