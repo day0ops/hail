@@ -180,7 +180,13 @@ func (s *fakeStream) addAt(trip, typ string, data any, at time.Time) {
 }
 
 func (s *fakeStream) seedAssigned(trip, driver string) {
-	s.add(trip, events.RideRequested, events.RideRequestedData{Pickup: pickupP, Dropoff: dropP})
+	s.seedAssignedTo(trip, driver, pickupP, dropP)
+}
+
+// seedAssignedTo is seedAssigned with a custom pickup and dropoff, for a
+// test that needs a trip leg distance other than pickupP to dropP.
+func (s *fakeStream) seedAssignedTo(trip, driver string, pickup, dropoff events.Place) {
+	s.add(trip, events.RideRequested, events.RideRequestedData{Pickup: pickup, Dropoff: dropoff})
 	s.add(trip, events.DriverAssigned, events.DriverAssignedData{DriverID: driver})
 }
 
@@ -257,7 +263,12 @@ func (h *harness) ticks(n int) {
 
 // assign seeds a trip for driver and delivers its DriverAssigned event.
 func (h *harness) assign(trip, driver string) {
-	h.stream.seedAssigned(trip, driver)
+	h.assignTo(trip, driver, pickupP, dropP)
+}
+
+// assignTo is assign with a custom pickup and dropoff.
+func (h *harness) assignTo(trip, driver string, pickup, dropoff events.Place) {
+	h.stream.seedAssignedTo(trip, driver, pickup, dropoff)
 	h.deliver(trip, events.DriverAssigned, events.DriverAssignedData{DriverID: driver})
 }
 
@@ -283,7 +294,7 @@ func TestPacingTargets(t *testing.T) {
 	for _, c := range []struct {
 		dist float64
 		want float64
-	}{{40, 4}, {400, 20}, {10000, 200}} {
+	}{{40, 4}, {400, 20}, {10000, 25}} {
 		if got := LegSpeed(c.dist, PickupTarget); got != c.want {
 			t.Errorf("LegSpeed(%v, 20s) = %v, want %v", c.dist, got, c.want)
 		}
@@ -364,6 +375,29 @@ func TestCompleteCarriesTripLegMetrics(t *testing.T) {
 	t.Fatal("complete never sent")
 }
 
+// TestLongTripLegStaysAtCap checks that a trip leg too long for TripTarget
+// never publishes a speed above maxSpeed, and that complete arrives at
+// roughly the leg's length over maxSpeed ticks after start.
+func TestLongTripLegStaysAtCap(t *testing.T) {
+	h := newHarness(t, 1, 0)
+	longDropoff := events.Place{Lat: pickupP.Lat + 0.09, Lng: pickupP.Lng} // ~10 km
+	h.assignTo("trip-1", DriverID(0), pickupP, longDropoff)
+	h.ticks(600)
+
+	for _, p := range h.pos.history(DriverID(0)) {
+		if p.Speed > maxSpeed {
+			t.Fatalf("published speed %v exceeds the %v m/s cap", p.Speed, maxSpeed)
+		}
+	}
+
+	startTick := h.cmds.tickOf("trip-1", "start", 1)
+	completeTick := h.cmds.tickOf("trip-1", "complete", 1)
+	want := int(geo.HaversineMeters(pickupP, longDropoff) / maxSpeed)
+	if got := completeTick - startTick; got < want-2 || got > want+10 {
+		t.Fatalf("complete arrived %d ticks after start, want %d +/- a few (length/maxSpeed, plus the fleet's own job latency)", got, want)
+	}
+}
+
 func TestRebuiltTripDurationCountsFromTripStarted(t *testing.T) {
 	h := newHarness(t, 1, 0)
 	h.pos.m[DriverID(0)] = sim.DriverPosition{Lat: pickupP.Lat, Lng: pickupP.Lng}
@@ -427,15 +461,22 @@ func indexOf(calls []cmdCall, cmd string) int {
 	return -1
 }
 
-func TestTripLegPacedToTargetForLongTrip(t *testing.T) {
+// TestTripLegTakesLongerThanTargetWhenCapped checks that a leg too long for
+// TripTarget at the speed cap takes proportionally longer instead of
+// driving faster than maxSpeed.
+func TestTripLegTakesLongerThanTargetWhenCapped(t *testing.T) {
 	p := newPath([]events.Place{origin, {Lat: origin.Lat + 0.09, Lng: origin.Lng}}) // ~10 km
 	speed := LegSpeed(p.length(), TripTarget)
+	if speed != maxSpeed {
+		t.Fatalf("speed = %v, want the %v m/s cap", speed, maxSpeed)
+	}
 	steps := 0
 	for done := false; !done; steps++ {
 		_, _, done = p.advance(speed * TickInterval.Seconds())
 	}
-	if steps < 58 || steps > 62 {
-		t.Fatalf("10 km trip leg took %d ticks, want 60 +/- 2", steps)
+	want := int(p.length() / maxSpeed)
+	if steps < want-2 || steps > want+2 {
+		t.Fatalf("10 km trip leg took %d ticks, want %d +/- 2 (length/maxSpeed)", steps, want)
 	}
 }
 

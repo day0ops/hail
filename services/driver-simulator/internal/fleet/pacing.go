@@ -25,16 +25,18 @@ const (
 	// under matching's 30s freshness cutoff.
 	IdleWriteEvery = 3 * time.Second
 
-	// maxSpeed is high on purpose: legs are paced to PickupTarget and
-	// TripTarget (about 20s and 60s), so a 10 km service-area
-	// trip needs about 170 m/s. Speed in positions is the simulated advance.
+	// minSpeed and maxSpeed clamp LegSpeed, which paces PickupTarget,
+	// TripTarget and IdleTarget alike. A leg that would need more than
+	// maxSpeed to meet its target takes longer instead of driving faster;
+	// minSpeed keeps short legs from looking frozen. maxSpeed is a
+	// believable mix of city arterials and short highway hops within the
+	// service area.
 	minSpeed = 4.0
-	maxSpeed = 200.0
+	maxSpeed = 25.0
 )
 
 // LegSpeed returns the speed in m/s that covers distanceM in target,
-// clamped to [4, 200]. The cap keeps legs of up to about 12 km within the
-// 60s trip target; the floor keeps short legs from looking frozen.
+// clamped to [minSpeed, maxSpeed].
 func LegSpeed(distanceM float64, target time.Duration) float64 {
 	return math.Min(maxSpeed, math.Max(minSpeed, distanceM/target.Seconds()))
 }

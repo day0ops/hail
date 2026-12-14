@@ -111,6 +111,17 @@ func PaymentSubject(id string) string {
 	return "payments." + id
 }
 
-// kvTTL is the safety-net TTL shared by the reservation buckets: a service
-// that crashes before releasing a hold still has it expire.
-const kvTTL = 10 * time.Minute
+// reservationTTL is the safety-net TTL for the reservation buckets
+// (driver_assignments, active_rides): a service that crashes before
+// releasing a hold still has it expire. It is sized for a realistic worst
+// case, a pickup from the nearest of several idle drivers plus one
+// cross-service-area trip leg at the driver simulator's speed cap, not an
+// absolute guarantee: a rare run of two long legs on top of dispatch's own
+// retry window could still exceed it.
+const reservationTTL = 30 * time.Minute
+
+// positionsTTL is the TTL for driver_positions. It is unrelated to how long
+// a trip can take: matching only trusts a position within its own 30s
+// staleness window, so this just bounds how long a crashed driver
+// simulator's last position lingers.
+const positionsTTL = 10 * time.Minute

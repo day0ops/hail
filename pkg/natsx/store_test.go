@@ -279,7 +279,14 @@ func TestEnsureInfraIdempotent(t *testing.T) {
 		t.Fatalf("want OPS replicas 1, got %d", opsInfo.Config.Replicas)
 	}
 
-	for _, bucket := range []string{natsx.DriverPositionsBucket, natsx.DriverAssignmentsBucket, natsx.ActiveRidesBucket} {
+	// driver_positions keeps a shorter TTL than the reservation buckets: it
+	// bounds a stale position, not a trip's reservations.
+	wantTTL := map[string]time.Duration{
+		natsx.DriverPositionsBucket:   10 * time.Minute,
+		natsx.DriverAssignmentsBucket: 30 * time.Minute,
+		natsx.ActiveRidesBucket:       30 * time.Minute,
+	}
+	for bucket, want := range wantTTL {
 		kv, err := js.KeyValue(ctx, bucket)
 		if err != nil {
 			t.Fatalf("bucket %s: %v", bucket, err)
@@ -288,8 +295,8 @@ func TestEnsureInfraIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("bucket %s status: %v", bucket, err)
 		}
-		if status.TTL() != 10*time.Minute {
-			t.Fatalf("bucket %s: want TTL 10m, got %v", bucket, status.TTL())
+		if status.TTL() != want {
+			t.Fatalf("bucket %s: want TTL %v, got %v", bucket, want, status.TTL())
 		}
 	}
 

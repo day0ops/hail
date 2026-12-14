@@ -367,9 +367,9 @@ func TestRideActiveConflictWaitsForExistingTrip(t *testing.T) {
 	}
 }
 
-// TestGivesUpWaitingAfterTenMinutes checks the wait on a trip that never
-// terminates ends, using an injected clock that jumps on every call.
-func TestGivesUpWaitingAfterTenMinutes(t *testing.T) {
+// TestGivesUpWaitingOnStuckTrip checks the wait on a trip that never
+// terminates still ends, using an injected clock that jumps on every call.
+func TestGivesUpWaitingOnStuckTrip(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		bookings int

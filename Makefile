@@ -59,8 +59,12 @@ down:
 	hack/down.sh
 
 # Needs `make up`; drives the deployed ride loop through port-forwards.
+# -timeout comfortably exceeds twice the combined worst-case bound of both
+# tests (see rideDeadline/outageFollowBudget in test/e2e/ride_test.go), so a
+# real hang still fails through a bounded internal wait (and its own
+# t.Cleanup) rather than go test's own timeout killing the process first.
 e2e:
-	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 15m
+	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 90m
 
 spike-up:
 	hack/spike/up.sh

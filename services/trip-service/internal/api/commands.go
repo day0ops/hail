@@ -38,7 +38,7 @@ const releaseTimeout = 5 * time.Second
 // ctx's cancellation, for a compensating release or cleanup that must still
 // run after the inbound request is cancelled or times out: an unreleased
 // reservation is a leak that takeover can't heal (a Version-0 holder is
-// never terminal), and the 10-minute KV TTL is only the last resort.
+// never terminal), and the 30-minute KV TTL is only the last resort.
 func detachedTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 }
@@ -664,7 +664,7 @@ func (s *Server) reserveOrTakeover(ctx context.Context, res *kv.Reservations, ke
 // on a context detached from ctx's cancellation: a cancelled
 // client or a mesh timeout must not abort this cleanup, since a Version-0
 // holder is never terminal and so can't be healed by takeover. Release
-// errors are logged, not failed: the 10-minute TTL is the remaining
+// errors are logged, not failed: the 30-minute TTL is the remaining
 // fallback, and running this on every terminal result (including an
 // ErrAlreadyApplied repeat) heals a crash between a prior append and its
 // release.

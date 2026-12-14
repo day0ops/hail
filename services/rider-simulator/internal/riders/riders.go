@@ -39,7 +39,7 @@ const (
 	errorBackoff     = 3 * time.Second
 	// giveUpAfter matches the active_rides TTL: past it the reservation has
 	// expired and waiting on the trip is pointless.
-	giveUpAfter = 10 * time.Minute
+	giveUpAfter = 30 * time.Minute
 	// maxBrowseInFlight bounds concurrent browse requests so a slow
 	// trip-service sheds browse load instead of accumulating goroutines.
 	maxBrowseInFlight = 64

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -32,7 +33,6 @@ import (
 
 const (
 	tripDeploy   = "deploy/trip-service"
-	rideDeadline = 3 * time.Minute
 	pollEvery    = 500 * time.Millisecond
 	settleWindow = 15 * time.Second
 )
@@ -193,7 +193,7 @@ func waitIdle(t *testing.T, rider, queryURL string, activeRides jetstream.KeyVal
 		}
 		time.Sleep(5 * time.Second)
 	}
-	t.Fatalf("rider %s still has an active ride after %s; cancel it or wait for it to expire (active_rides TTL 10m)", rider, rideDeadline)
+	t.Fatalf("rider %s still has an active ride after %s; cancel it or wait for it to expire (active_rides TTL 30m)", rider, rideDeadline)
 }
 
 func eventually(t *testing.T, what string, timeout time.Duration, ok func() (bool, error)) {
@@ -283,17 +283,117 @@ func connect(t *testing.T) cluster {
 	return c
 }
 
-// pickup and dropoff are where book sends every ride.
+// pickup and dropoff are where book sends every ride: central points, not
+// on the shoreline, so an idle driver is more likely to be nearby, and close
+// enough by road (about 2.6 km) that the trip leg finishes in a reasonable
+// time for a local test run at the driver simulator's realistic speed cap.
 var (
-	pickup  = events.Place{Lat: 37.7955, Lng: -122.3937, Label: "Ferry Building"}
-	dropoff = events.Place{Lat: 37.7694, Lng: -122.4862, Label: "Golden Gate Park"}
+	pickup  = events.Place{Lat: 37.7599, Lng: -122.4148, Label: "Mission"}
+	dropoff = events.Place{Lat: 37.7430, Lng: -122.4150, Label: "Bernal Heights"}
 )
+
+// idleDriverNearPickupTimeout bounds how long book waits for an idle driver
+// near pickup before booking, so a quiet run with no nearby driver fails
+// fast with its own message instead of looking like a slow or broken ride.
+const idleDriverNearPickupTimeout = 90 * time.Second
+
+// idleDriverRadiusMeters is how close an idle driver must be to pickup,
+// straight line, before booking proceeds.
+const idleDriverRadiusMeters = 2000.0
+
+// simMaxSpeedMPS mirrors the driver simulator's speed cap (maxSpeed in
+// services/driver-simulator/internal/fleet/pacing.go): no leg, however
+// long, is ever driven faster than this.
+const simMaxSpeedMPS = 25.0
+
+// pickupRoadFactor is the assumed worst-case ratio of road distance to
+// straight-line distance for a driver gated by idleDriverRadiusMeters:
+// close by straight line doesn't mean close by road when a freeway on-ramp
+// sits between the driver and pickup.
+const pickupRoadFactor = 3.0
+
+// pickupLegBudget bounds the pickup leg: the farthest by road a driver
+// gated by idleDriverRadiusMeters can be, driven at the speed cap.
+// Multiplying by float64(time.Second) before converting to a Duration
+// keeps this exact at nanosecond precision, so an edit to the distance or
+// speed constants above can't make the conversion fail to compile over an
+// inexact quotient.
+const pickupLegBudget = time.Duration(idleDriverRadiusMeters * pickupRoadFactor / simMaxSpeedMPS * float64(time.Second))
+
+// tripRoadDistanceMeters is pickup to dropoff's road distance, queried
+// directly from the osrm deployment the services themselves route through.
+// It is only used to size tripLegBudget.
+const tripRoadDistanceMeters = 2600.0
+
+// tripLegBudget bounds the trip leg once underway: the fixed route's road
+// distance at the speed cap, plus margin for the fleet's own job-scheduling
+// latency (route fetch, phase transitions) on top of the raw drive time.
+// Computed at nanosecond precision for the same reason as pickupLegBudget.
+const tripLegBudget = time.Duration(tripRoadDistanceMeters/simMaxSpeedMPS*float64(time.Second)) + 30*time.Second
+
+// dispatchOverhead covers everything in a ride besides driving: quoting,
+// booking, matching, dispatching and the arrive dwell.
+const dispatchOverhead = 1 * time.Minute
+
+// rideDeadline bounds how long a single ride (book to Completed) may take:
+// the worst-case pickup leg, the fixed trip leg, dispatch overhead, and a
+// margin for polling cadence and scheduling jitter. pickupLegBudget is only
+// as tight as pickupRoadFactor's assumption; widen that constant rather
+// than rideDeadline if it proves too optimistic.
+const rideDeadline = pickupLegBudget + tripLegBudget + dispatchOverhead + time.Minute
+
+// waitIdleDriverNearPickup waits for some idle driver_positions entry,
+// unheld by any trip, within idleDriverRadiusMeters of pickup, so a slow
+// pickup leg from a too-distant driver is never mistaken for a
+// ride-completion failure.
+func (c cluster) waitIdleDriverNearPickup(t *testing.T) {
+	t.Helper()
+	start := time.Now()
+	var nearestFound float64
+	eventually(t, fmt.Sprintf("idle driver within %.0fm of pickup", idleDriverRadiusMeters), idleDriverNearPickupTimeout, func() (bool, error) {
+		ctx := context.Background()
+		keys, err := c.driverPositions.Keys(ctx)
+		if errors.Is(err, jetstream.ErrNoKeysFound) {
+			return false, errors.New("no driver positions published yet")
+		}
+		if err != nil {
+			return false, err
+		}
+		nearest := math.Inf(1)
+		for _, k := range keys {
+			e, err := c.driverPositions.Get(ctx, k)
+			if err != nil {
+				continue
+			}
+			var p sim.DriverPosition
+			if err := json.Unmarshal(e.Value(), &p); err != nil || p.Status != sim.StatusIdle {
+				continue
+			}
+			// A driver already held by a trip isn't idle from matching's
+			// point of view, even while its own status still says idle.
+			if absent, err := keyAbsent(ctx, c.driverAssignments, k, ""); err != nil || !absent {
+				continue
+			}
+			nearest = math.Min(nearest, geo.HaversineMeters(events.Place{Lat: p.Lat, Lng: p.Lng}, pickup))
+		}
+		if nearest <= idleDriverRadiusMeters {
+			nearestFound = nearest
+			return true, nil
+		}
+		if math.IsInf(nearest, 1) {
+			return false, errors.New("no idle, unheld driver found")
+		}
+		return false, fmt.Errorf("nearest idle driver is %.0f m from pickup", nearest)
+	})
+	t.Logf("nearest idle driver was %.0f m from pickup, found after %s", nearestFound, time.Since(start).Round(time.Second))
+}
 
 // book quotes and books a ride for rider, once any earlier ride of theirs
 // has finished, and returns the new trip's id.
 func (c cluster) book(t *testing.T, rider string) string {
 	t.Helper()
 	waitIdle(t, rider, c.queryURL, c.activeRides)
+	c.waitIdleDriverNearPickup(t)
 
 	var q api.QuoteResponse
 	doJSON(t, rider, http.MethodPost, c.tripURL+"/quotes", api.QuoteRequest{
@@ -311,12 +411,14 @@ func (c cluster) book(t *testing.T, rider string) string {
 }
 
 // follow polls rider's trip until it is Completed, calling onState once per
-// newly observed state, and returns the completed trip and every state seen.
-func (c cluster) follow(t *testing.T, rider, tripID string, within time.Duration, onState func(api.TripState)) (tripView, map[api.TripState]bool) {
+// newly observed state with the trip as seen at that state, and returns the
+// completed trip and every state seen.
+func (c cluster) follow(t *testing.T, rider, tripID string, within time.Duration, onState func(tripView)) (tripView, map[api.TripState]bool) {
 	t.Helper()
 	seen := map[api.TripState]bool{}
 	var lastErr error
-	deadline := time.Now().Add(within)
+	start := time.Now()
+	deadline := start.Add(within)
 	for {
 		if time.Now().After(deadline) {
 			t.Fatalf("trip %s not Completed within %s, states seen: %v, last poll error: %v", tripID, within, seen, lastErr)
@@ -324,10 +426,10 @@ func (c cluster) follow(t *testing.T, rider, tripID string, within time.Duration
 		tr, err := currentTrip(rider, c.queryURL)
 		lastErr = err
 		if err == nil && tr != nil && tr.ID == tripID && !seen[tr.State] {
-			t.Logf("trip %s: %s", tripID, tr.State)
+			t.Logf("trip %s: %s after %s", tripID, tr.State, time.Since(start).Round(time.Second))
 			seen[tr.State] = true
 			if onState != nil {
-				onState(tr.State)
+				onState(*tr)
 			}
 			switch tr.State {
 			case api.TripCompleted:
@@ -363,12 +465,12 @@ func (c cluster) tripAfterOutage(t *testing.T, rider string) *tripView {
 // at the road snapped to the dropoff.
 const arrivalToleranceMeters = 150.0
 
-// waitDriverAtDropoff waits for driverID's published position to be at the
-// dropoff on tripID, proving the driver finished the trip while trip-service
-// was down.
-func (c cluster) waitDriverAtDropoff(t *testing.T, driverID, tripID string) {
+// waitDriverAtDropoff waits up to timeout for driverID's published position
+// to be at the dropoff on tripID, proving the driver finished the trip
+// while trip-service was down.
+func (c cluster) waitDriverAtDropoff(t *testing.T, driverID, tripID string, timeout time.Duration) {
 	t.Helper()
-	eventually(t, "driver "+driverID+" at the dropoff", 20*time.Second, func() (bool, error) {
+	eventually(t, "driver "+driverID+" at the dropoff", timeout, func() (bool, error) {
 		e, err := c.driverPositions.Get(context.Background(), driverID)
 		if err != nil {
 			return false, err
@@ -432,15 +534,42 @@ func TestRideEndToEnd(t *testing.T) {
 	c.settled(t, rider, final)
 }
 
+// podDeleteTimeout bounds how long the outage test waits for trip-service's
+// pods to actually terminate after being scaled to 0.
+const podDeleteTimeout = 1 * time.Minute
+
+// outageArrivalTimeout bounds how long the outage test waits for the driver
+// to actually reach the dropoff with trip-service down, so the wait is tied
+// to the driver actually arriving rather than to a sleep sized for one
+// particular route and speed. Derived from tripLegBudget rather than a
+// separate literal, so it can't go stale if tripRoadDistanceMeters changes:
+// the driver is still driving the same fixed trip leg, just with
+// trip-service down for part of it.
+const outageArrivalTimeout = tripLegBudget + time.Minute
+
+// outageHold is extra time held past the driver's arrival at the dropoff,
+// so trip-service is restored only once a few more re-sent completes have
+// had a chance to hit the downed service.
+const outageHold = 10 * time.Second
+
+// outageCompleteBuffer is slack for a re-sent complete call to land and the
+// trip to show Completed once trip-service is restored.
+const outageCompleteBuffer = 30 * time.Second
+
+// outageFollowBudget bounds the whole outage test, from booking to
+// Completed: reaching InProgress (rideDeadline), the kubectl scale-down and
+// pod-delete wait (podDeleteTimeout), the driver reaching the dropoff
+// (outageArrivalTimeout) and the hold (outageHold), restoring and rolling
+// out trip-service (rolloutTimeout), then outageCompleteBuffer for the
+// completion to land.
+const outageFollowBudget = rideDeadline + podDeleteTimeout + outageArrivalTimeout + outageHold + rolloutTimeout + outageCompleteBuffer
+
 // TestRideSurvivesTripServiceOutage takes trip-service down while a trip is
-// InProgress, for longer than the trip leg takes, so the driver reaches the
-// dropoff mid-outage: the driver simulator keeps re-sending complete, and
+// InProgress and holds it down until the driver reaches the dropoff, so the
+// driver simulator keeps re-sending complete against a downed service, and
 // the trip still completes and is paid once trip-service is back.
 func TestRideSurvivesTripServiceOutage(t *testing.T) {
-	const (
-		rider  = "e2e-outage-rider"
-		outage = 75 * time.Second
-	)
+	const rider = "e2e-outage-rider"
 	c := connect(t)
 	replicas := kubectl(t, "-n", "rideshare", "get", tripDeploy, "-o", "jsonpath={.spec.replicas}")
 	restore := func() {
@@ -455,24 +584,28 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 
 	tripID := c.book(t, rider)
 	outageRan := false
-	final, _ := c.follow(t, rider, tripID, rideDeadline+outage, func(s api.TripState) {
-		if s != api.TripInProgress {
+	final, _ := c.follow(t, rider, tripID, outageFollowBudget, func(tr tripView) {
+		if tr.State != api.TripInProgress {
 			return
 		}
-		t.Logf("scaling trip-service to 0 for %s", outage)
-		kubectl(t, "-n", "rideshare", "scale", tripDeploy, "--replicas=0")
-		kubectl(t, "-n", "rideshare", "wait", "--for=delete", "pod", "-l", "app=trip-service", "--timeout=1m")
-		t.Logf("trip-service pods gone, holding the outage for %s", outage)
-		time.Sleep(outage)
-		t.Log("checking the trip and driver during the outage")
-		// query-service doesn't depend on trip-service, so it still shows
-		// the trip: it must not have completed during the outage, and its
-		// driver must be parked at the dropoff re-sending complete.
-		tr := c.tripAfterOutage(t, rider)
-		if tr == nil || tr.ID != tripID || tr.State != api.TripInProgress {
-			t.Fatalf("trip %s not InProgress at the end of the outage (trip %+v): the outage did not span the trip's completion", tripID, tr)
+		if tr.DriverID == "" {
+			t.Fatalf("trip %s has no assigned driver at InProgress (trip %+v)", tripID, tr)
 		}
-		c.waitDriverAtDropoff(t, tr.DriverID, tripID)
+		t.Log("scaling trip-service to 0")
+		kubectl(t, "-n", "rideshare", "scale", tripDeploy, "--replicas=0")
+		kubectl(t, "-n", "rideshare", "wait", "--for=delete", "pod", "-l", "app=trip-service", "--timeout="+podDeleteTimeout.String())
+		t.Logf("trip-service pods gone, waiting up to %s for the driver to reach the dropoff", outageArrivalTimeout)
+		c.waitDriverAtDropoff(t, tr.DriverID, tripID, outageArrivalTimeout)
+		t.Logf("driver arrived, holding the outage %s more", outageHold)
+		time.Sleep(outageHold)
+		// The driver is parked at the dropoff still on this trip, so the
+		// trip must still be InProgress: Completed here would mean
+		// trip-service accepted a complete while it was supposed to be
+		// down.
+		after := c.tripAfterOutage(t, rider)
+		if after == nil || after.ID != tripID || after.State != api.TripInProgress {
+			t.Fatalf("trip %s not InProgress at the end of the outage (trip %+v): the outage did not span the trip's completion", tripID, after)
+		}
 		outageRan = true
 		t.Logf("restoring trip-service to %s replicas", replicas)
 		restore()
