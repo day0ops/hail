@@ -48,29 +48,42 @@ const (
 )
 
 const (
-	riderIDPrefix = "sim-rider-"
-	betaEvery     = 3
+	riderUsernamePrefix = "sim-rider-"
+	betaEvery           = 3
 )
 
+// riderUUID is the Keycloak subject of rider n (1-based), as pinned by the
+// chart's realm import, so ids match between direct and gateway modes.
+func riderUUID(n int) string {
+	return fmt.Sprintf("00000000-0000-0000-0000-%012d", n)
+}
+
 // Identity stamps a request with the identity of simulated rider riderIndex
-// (0-based).
+// (0-based). An Apply error fails the request attempt.
 type Identity interface {
-	Apply(req *http.Request, riderIndex int)
+	Apply(req *http.Request, riderIndex int) error
+}
+
+// invalidator is implemented by identities that cache credentials; it is
+// called when a backend rejects the Authorization header value it was sent.
+type invalidator interface {
+	Invalidate(riderIndex int, rejectedAuthorization string)
 }
 
 // DirectIdentity sets the x-rider-id/x-rider-tier headers directly, for
-// calling services without a gateway. Rider N (1-based) is beta when N is
-// divisible by 3.
+// calling services without a gateway. The id is the rider's realm subject.
+// Rider N (1-based) is beta when N is divisible by 3.
 type DirectIdentity struct{}
 
 // Apply implements Identity.
-func (DirectIdentity) Apply(req *http.Request, riderIndex int) {
+func (DirectIdentity) Apply(req *http.Request, riderIndex int) error {
 	n := riderIndex + 1
 	tier := "standard"
 	if n%betaEvery == 0 {
 		tier = "beta"
 	}
-	httpx.WithRider(req, httpx.Rider{ID: fmt.Sprintf("%s%02d", riderIDPrefix, n), Tier: tier})
+	httpx.WithRider(req, httpx.Rider{ID: riderUUID(n), Tier: tier})
+	return nil
 }
 
 // Config configures a Simulator. TripURL and QueryURL are required; every
@@ -398,12 +411,17 @@ func (s *Simulator) do(ctx context.Context, idx int, method, url string, body []
 	if traceparent != "" {
 		req.Header.Set("traceparent", traceparent)
 	}
-	s.cfg.Identity.Apply(req, idx)
+	if err := s.cfg.Identity.Apply(req, idx); err != nil {
+		return 0, nil, fmt.Errorf("apply identity: %w", err)
+	}
 	resp, err := s.cfg.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("send request: %w", err)
 	}
 	defer resp.Body.Close()
+	if inv, ok := s.cfg.Identity.(invalidator); ok && resp.StatusCode == http.StatusUnauthorized {
+		inv.Invalidate(idx, req.Header.Get("Authorization"))
+	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
 		return 0, nil, fmt.Errorf("read response: %w", err)

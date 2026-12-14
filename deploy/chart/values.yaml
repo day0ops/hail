@@ -164,8 +164,11 @@ services:
     # Singleton: two would double the configured rider load.
     strategy: Recreate
     env:
-      TRIP_URL: "http://trip-service.{{ .Release.Namespace }}"
-      QUERY_URL: "http://query-service.{{ .Release.Namespace }}"
+      AUTH_MODE: gateway
+      KEYCLOAK_TOKEN_URL: "http://ingress.{{ .Release.Namespace }}{{ .Values.keycloak.relativePath }}/realms/hail/protocol/openid-connect/token"
+      KEYCLOAK_SIM_PASSWORD: "{{ .Values.keycloak.testPasswords.simRider }}"
+      TRIP_URL: "http://ingress.{{ .Release.Namespace }}/api/trips"
+      QUERY_URL: "http://ingress.{{ .Release.Namespace }}/api/query"
       BROWSE_QPS: "10"
   payment-provider:
     ns: external

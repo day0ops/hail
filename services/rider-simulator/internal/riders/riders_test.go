@@ -80,15 +80,17 @@ func TestDirectIdentity(t *testing.T) {
 		id   string
 		tier string
 	}{
-		{0, "sim-rider-01", "standard"},
-		{1, "sim-rider-02", "standard"},
-		{2, "sim-rider-03", "beta"},
-		{5, "sim-rider-06", "beta"},
-		{19, "sim-rider-20", "standard"},
+		{0, "00000000-0000-0000-0000-000000000001", "standard"},
+		{1, "00000000-0000-0000-0000-000000000002", "standard"},
+		{2, "00000000-0000-0000-0000-000000000003", "beta"},
+		{5, "00000000-0000-0000-0000-000000000006", "beta"},
+		{19, "00000000-0000-0000-0000-000000000020", "standard"},
 	}
 	for _, c := range cases {
 		req, _ := http.NewRequest(http.MethodGet, "http://x", nil)
-		DirectIdentity{}.Apply(req, c.idx)
+		if err := (DirectIdentity{}).Apply(req, c.idx); err != nil {
+			t.Fatal(err)
+		}
 		if got := req.Header.Get("x-rider-id"); got != c.id {
 			t.Errorf("idx %d id = %q, want %q", c.idx, got, c.id)
 		}
