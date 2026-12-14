@@ -4,10 +4,25 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: test test-integration lint image-osrm image-places-data images up down e2e spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down e2e spike-up spike-down spike-images spike-workloads spike-check
 
-test:
+# Installs the web dependencies when node_modules is missing or older than
+# the lockfile. The stamp is written after a successful npm ci.
+web-deps: web/node_modules/.stamp
+
+web/node_modules/.stamp: web/package-lock.json web/package.json
+	cd web && npm ci && touch node_modules/.stamp
+
+# Builds the rider app into services/web/dist, which the web service embeds.
+# Old output is removed first (keeping .gitkeep) so stale hashed assets don't
+# pile up in the image.
+web: web-deps
+	find services/web/dist -mindepth 1 ! -name .gitkeep -delete
+	cd web && npm run build
+
+test: web-deps
 	go test ./...
+	cd web && npm run typecheck && npm test
 
 # Runs the testcontainers-backed integration suite. Ryuk (the resource
 # reaper) doesn't run under podman, so it's disabled; and testcontainers'
@@ -23,8 +38,9 @@ test-integration:
 	fi; \
 	TESTCONTAINERS_RYUK_DISABLED=true DOCKER_HOST="$$docker_host" go test -p 1 -count=1 -tags integration ./...
 
-lint:
+lint: web-deps
 	golangci-lint run ./...
+	cd web && npm run lint && npm run typecheck
 
 # Builds the OSRM routing image (images/osrm) from the pinned San Francisco
 # extract (images/osrm/extract.env) and the pinned OSRM base image

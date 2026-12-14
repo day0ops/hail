@@ -26,6 +26,12 @@ ensure_cluster
 # up.sh reads it from bin/.image-tag.
 IMAGE_TAG="b$(date +%s)"
 
+# The web service embeds the Vite bundle, so it must exist before ko builds.
+build_web() {
+  echo "Building the rider web bundle..."
+  make -C "$REPO_ROOT" web
+}
+
 build_services() {
   local svcs=() d svc
   for d in "$REPO_ROOT"/services/*/; do
@@ -66,6 +72,7 @@ load_data_image() {
   rm -rf "$tmp"
 }
 
+build_web
 build_services
 load_data_image hail-osrm:dev image-osrm osrm
 load_data_image hail-places-data:dev image-places-data places-data

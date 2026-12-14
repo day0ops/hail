@@ -201,6 +201,12 @@ services:
       NATS_REPLICAS: "{{ .Values.nats.replicas }}"
       OSRM_URL: "{{ tpl .Values.osrmURL . }}"
       TRIP_URL: "http://trip-service.{{ .Release.Namespace }}"
+  web:
+    ns: app
+    replicas: 2
+    env:
+      PUBLIC_URL: "{{ .Values.keycloak.publicURL }}"
+      OIDC_CLIENT_ID: hail-web
   rider-simulator:
     ns: app
     replicas: 1

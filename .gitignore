@@ -3,4 +3,7 @@ docs/superpowers/
 .playwright-mcp/
 bin/
 dist/
+!services/web/dist/
+services/web/dist/*
+!services/web/dist/.gitkeep
 node_modules/

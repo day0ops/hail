@@ -116,6 +116,15 @@ spec:
         - name: osrm
           namespace: {{ .Values.namespaces.infra }}
           port: 80
+    # The SPA: public, no rewrite. Gateway API's longest-prefix precedence
+    # keeps every more specific route above ahead of this catch-all.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: web
+          port: 80
 ---
 # osrm, keycloak and tiles live in the infra namespace; the GatewayExtension
 # fetches Keycloak's JWKS from there too.
