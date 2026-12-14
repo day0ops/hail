@@ -9,6 +9,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # shellcheck source=hack/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=hack/platform.sh
+source "$SCRIPT_DIR/platform.sh"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/deploy/platform/versions.env"
 
@@ -16,8 +18,7 @@ detect_kind_provider
 ensure_cluster
 
 CONTEXT="kind-${CLUSTER_NAME}"
-
-IMAGE_TAG="$(cat "$REPO_ROOT/bin/.image-tag" 2>/dev/null || echo dev)"
+PROFILE="${PROFILE:-oss}"
 
 # Fail fast instead of waiting out helm's timeout on ImagePullBackOff.
 # Captured first: grep -q under pipefail can SIGPIPE the writer.
@@ -26,6 +27,10 @@ if [[ "$node_images" != *"kind.local/hail-trip-service"* ]]; then
   echo "ERROR: no kind.local images in cluster '$CLUSTER_NAME'. Run 'make images' first." >&2
   exit 1
 fi
+
+install_mesh
+
+IMAGE_TAG="$(cat "$REPO_ROOT/bin/.image-tag" 2>/dev/null || echo dev)"
 
 # Simulators must run Recreate. Server-side apply cannot drop an existing
 # rollingUpdate block, so a simulator Deployment still on RollingUpdate is
