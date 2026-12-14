@@ -1,0 +1,23 @@
+{{- /*
+ConfigMaps are flat, so each theme file gets a flat key and keycloak.yaml
+maps it back to its theme path with `items`. Binary files need binaryData.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-theme
+  namespace: {{ .Values.namespaces.infra }}
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: hail
+data:
+  theme.properties: |-
+    {{- .Files.Get "files/keycloak-theme/hail/login/theme.properties" | nindent 4 }}
+  hail.css: |-
+    {{- .Files.Get "files/keycloak-theme/hail/login/resources/css/hail.css" | nindent 4 }}
+  hail-logo.svg: |-
+    {{- .Files.Get "files/keycloak-theme/hail/login/resources/img/hail-logo.svg" | nindent 4 }}
+  inter-OFL.txt: |-
+    {{- .Files.Get "files/keycloak-theme/hail/login/resources/fonts/inter-OFL.txt" | nindent 4 }}
+binaryData:
+  inter-latin-wght-normal.woff2: {{ .Files.Get "files/keycloak-theme/hail/login/resources/fonts/inter-latin-wght-normal.woff2" | b64enc }}

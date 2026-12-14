@@ -233,6 +233,8 @@ Keycloak has no such thing. */}}
 {{- $realm := dict
   "realm" "hail"
   "enabled" true
+  "displayName" "Hail"
+  "loginTheme" "hail"
   "sslRequired" "none"
   "registrationEmailAsUsername" false
   "accessTokenLifespan" 3600

@@ -17,6 +17,9 @@ spec:
       labels:
         app: keycloak
         app.kubernetes.io/part-of: hail
+      annotations:
+        # Keycloak caches themes in production mode; a changed theme must roll the pod.
+        checksum/theme: {{ include (print $.Template.BasePath "/keycloak-theme.yaml") . | sha256sum }}
     spec:
       initContainers:
         # Renders the realm import's hail-join/hail-admin placeholder
@@ -130,6 +133,9 @@ spec:
           volumeMounts:
             - name: realm-import
               mountPath: /opt/keycloak/data/import
+            - name: theme
+              mountPath: /opt/keycloak/themes/hail/login
+              readOnly: true
           resources:
             {{- .Values.keycloak.resources | toYaml | nindent 12 }}
       volumes:
@@ -138,6 +144,15 @@ spec:
             name: keycloak-realm
         - name: realm-import
           emptyDir: {}
+        - name: theme
+          configMap:
+            name: keycloak-theme
+            items:
+              - {key: theme.properties, path: theme.properties}
+              - {key: hail.css, path: resources/css/hail.css}
+              - {key: hail-logo.svg, path: resources/img/hail-logo.svg}
+              - {key: inter-latin-wght-normal.woff2, path: resources/fonts/inter-latin-wght-normal.woff2}
+              - {key: inter-OFL.txt, path: resources/fonts/inter-OFL.txt}
 ---
 apiVersion: v1
 kind: Service

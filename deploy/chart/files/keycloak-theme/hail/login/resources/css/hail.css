@@ -1,0 +1,299 @@
+/* Soft palette from web/src/theme/tokens.css. Keep in sync by hand: the chart cannot import from web/. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+:root,
+.pf-v5-c-login {
+  --hail-bg: #f6f3ee;
+  --hail-surface: #fffdf9;
+  --hail-inset: #f4efe6;
+  --hail-border: #e3ddd2;
+  --hail-text: #1d1b16;
+  --hail-muted: #6f685c;
+  --hail-accent: #5b4cf0;
+  --hail-accent-strong: #4a3cd6;
+  --hail-danger: #b3261e;
+  --hail-danger-bg: #fdecea;
+  --hail-info: #3d4fd1;
+  --hail-info-bg: #eef0fd;
+  --hail-success: #1f7a4d;
+  --hail-success-bg: #e8f5ee;
+  --hail-warning: #8a5a00;
+  --hail-warning-bg: #fdf3dc;
+
+  --pf-v5-global--FontFamily--text: "Inter Variable", -apple-system, "SF Pro Display", system-ui, sans-serif;
+  --pf-v5-global--FontFamily--heading: "Inter Variable", -apple-system, "SF Pro Display", system-ui, sans-serif;
+  --pf-v5-global--primary-color--100: var(--hail-accent);
+  --pf-v5-global--primary-color--200: var(--hail-accent-strong);
+  --pf-v5-global--link--Color: var(--hail-accent);
+  --pf-v5-global--link--Color--hover: var(--hail-accent-strong);
+}
+
+html.login-pf,
+.login-pf body {
+  background: var(--hail-bg);
+}
+
+body {
+  font-family: var(--pf-v5-global--FontFamily--text);
+  color: var(--hail-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.pf-v5-c-login {
+  background: var(--hail-bg);
+  background-image: none;
+}
+
+.pf-v5-c-login__container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  grid-template-columns: none;
+  width: 100%;
+  max-width: 480px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 32px 20px;
+  gap: 24px;
+}
+
+.pf-v5-c-login__header {
+  padding: 0;
+  margin: 0;
+}
+
+#kc-header #kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  /* The parent theme sets this colour with !important. */
+  color: var(--hail-accent) !important;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.8px;
+  line-height: 1;
+  text-transform: none;
+}
+
+#kc-header-wrapper::before {
+  content: "";
+  width: 36px;
+  height: 36px;
+  background: url("../img/hail-logo.svg") center / contain no-repeat;
+}
+
+.pf-v5-c-login__main {
+  width: 100%;
+  margin: 0;
+  background: var(--hail-surface);
+  border: 1px solid #ece6dc;
+  border-radius: 28px;
+  box-shadow: 0 14px 40px rgba(60, 40, 10, 0.14);
+  overflow: hidden;
+}
+
+.pf-v5-c-login__main-header {
+  padding: 32px 32px 4px;
+  border: 0;
+}
+
+.pf-v5-c-login__main-header .pf-v5-c-title,
+#kc-page-title {
+  color: var(--hail-text);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  line-height: 1.25;
+}
+
+.pf-v5-c-login__main-body {
+  padding: 20px 32px 32px;
+}
+
+.pf-v5-c-form__label-text {
+  color: var(--hail-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--BorderColor: transparent;
+  height: 48px;
+  background: var(--hail-inset);
+  border: 1px solid var(--hail-border);
+  border-radius: 16px;
+  box-shadow: none;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after {
+  display: none;
+}
+
+.pf-v5-c-form-control input {
+  height: 100%;
+  padding: 0 16px;
+  color: var(--hail-text);
+  font-size: 15px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.pf-v5-c-form-control:focus-within {
+  background: var(--hail-surface);
+  border-color: var(--hail-accent);
+  box-shadow: 0 0 0 3px rgba(91, 76, 240, 0.2);
+}
+
+.pf-v5-c-form-control input:focus {
+  outline: none;
+}
+
+.pf-v5-c-form-control.pf-m-error,
+.pf-v5-c-form-control:has(input[aria-invalid="true"]) {
+  border-color: var(--hail-danger);
+}
+
+.pf-v5-c-form-control.pf-m-error:focus-within,
+.pf-v5-c-form-control:has(input[aria-invalid="true"]):focus-within {
+  border-color: var(--hail-danger);
+  box-shadow: 0 0 0 3px rgba(179, 38, 30, 0.18);
+}
+
+.pf-v5-c-input-group {
+  gap: 8px;
+}
+
+.pf-v5-c-button.pf-m-control {
+  height: 48px;
+  width: 48px;
+  color: var(--hail-muted);
+  background: var(--hail-inset);
+  border: 1px solid var(--hail-border);
+  border-radius: 16px;
+}
+
+.pf-v5-c-button.pf-m-control::after {
+  display: none;
+}
+
+.pf-v5-c-button.pf-m-control:hover {
+  color: var(--hail-text);
+  background: #ece6dc;
+}
+
+.pf-v5-c-button.pf-m-primary {
+  height: 50px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  background: var(--hail-accent);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 4px 14px rgba(91, 76, 240, 0.35);
+  transition: background-color 0.15s, box-shadow 0.15s;
+}
+
+.pf-v5-c-button.pf-m-primary::after {
+  display: none;
+}
+
+.pf-v5-c-button.pf-m-primary:hover,
+.pf-v5-c-button.pf-m-primary:focus {
+  background: var(--hail-accent-strong);
+}
+
+.pf-v5-c-button:focus-visible {
+  outline: 2px solid var(--hail-accent);
+  outline-offset: 2px;
+}
+
+.pf-v5-c-button.pf-m-secondary,
+.pf-v5-c-button.pf-m-tertiary {
+  color: var(--hail-accent);
+  border-radius: 16px;
+}
+
+.pf-v5-c-alert {
+  --alert-color: var(--hail-info);
+  --alert-bg: var(--hail-info-bg);
+  color: var(--hail-text);
+  background: var(--alert-bg);
+  border: 1px solid color-mix(in srgb, var(--alert-color) 30%, transparent);
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.pf-v5-c-alert.pf-m-danger {
+  --alert-color: var(--hail-danger);
+  --alert-bg: var(--hail-danger-bg);
+}
+
+.pf-v5-c-alert.pf-m-success {
+  --alert-color: var(--hail-success);
+  --alert-bg: var(--hail-success-bg);
+}
+
+.pf-v5-c-alert.pf-m-warning {
+  --alert-color: var(--hail-warning);
+  --alert-bg: var(--hail-warning-bg);
+}
+
+.pf-v5-c-alert::before {
+  display: none;
+}
+
+.pf-v5-c-alert__icon,
+.pf-v5-c-alert__title {
+  color: var(--alert-color);
+}
+
+.pf-v5-c-alert__title {
+  font-weight: 600;
+}
+
+.pf-v5-c-form-control__icon.pf-m-status,
+.pf-v5-c-form-control.pf-m-error .pf-v5-c-form-control__icon {
+  color: var(--hail-danger);
+}
+
+.pf-v5-c-form__helper-text .pf-m-error,
+.pf-v5-c-helper-text__item.pf-m-error {
+  color: var(--hail-danger);
+}
+
+a {
+  color: var(--hail-accent);
+}
+
+a:focus-visible {
+  outline: 2px solid var(--hail-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (max-width: 480px) {
+  .pf-v5-c-login__container {
+    padding: 28px 16px;
+  }
+
+  .pf-v5-c-login__main-header {
+    padding: 26px 22px 2px;
+  }
+
+  .pf-v5-c-login__main-body {
+    padding: 18px 22px 26px;
+  }
+}
