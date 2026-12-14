@@ -1,0 +1,109 @@
+{{- $ns := .Values.namespaces.infra }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tiles-cache
+  namespace: {{ $ns }}
+  labels:
+    app: tiles
+    app.kubernetes.io/part-of: hail
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.tiles.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tiles
+  namespace: {{ $ns }}
+  labels:
+    app: tiles
+    app.kubernetes.io/part-of: hail
+spec:
+  replicas: 1
+  # The ReadWriteOnce cache volume can't be shared by an old and a new pod.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tiles
+  template:
+    metadata:
+      labels:
+        app: tiles
+        app.kubernetes.io/part-of: hail
+    spec:
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: tiles
+          image: {{ .Values.image.registry }}/hail-tiles:{{ .Values.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: UPSTREAM_URL
+              value: {{ .Values.tiles.upstream | quote }}
+            - name: PUBLIC_URL
+              value: {{ .Values.keycloak.publicURL | quote }}
+            - name: CACHE_DIR
+              value: /cache
+            - name: ON_DEMAND_BUDGET
+              value: {{ .Values.tiles.onDemandBudget | quote }}
+            - name: WARM_AREA_MAX_ZOOM
+              value: {{ .Values.tiles.warm.areaMaxZoom | quote }}
+            - name: WARM_WORLD_MAX_ZOOM
+              value: {{ .Values.tiles.warm.worldMaxZoom | quote }}
+            - name: WARM_FONTS
+              value: {{ join "," .Values.tiles.warm.fonts | quote }}
+            - name: WARM_SPRITE
+              value: {{ .Values.tiles.warm.sprite | quote }}
+          volumeMounts:
+            - name: cache
+              mountPath: /cache
+          # Readiness waits for the first warm, which downloads the whole set.
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- .Values.defaultResources | toYaml | nindent 12 }}
+      volumes:
+        - name: cache
+          persistentVolumeClaim:
+            claimName: tiles-cache
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tiles
+  namespace: {{ $ns }}
+  labels:
+    app: tiles
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    app: tiles
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      appProtocol: http

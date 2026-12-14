@@ -33,6 +33,32 @@ postgres:
     limits:
       memory: 512Mi
 
+# Caching map tile proxy (rideshare-infra). The browser only talks to it,
+# under /tiles.
+tiles:
+  upstream: https://tiles.openfreemap.org
+  storage: 2Gi
+  # Cap on cache bytes stored because a client requested them (outside the
+  # warm set). Past it, misses are proxied but not stored. Keep it well
+  # under storage: the warm set alone is about 120Mi.
+  onDemandBudget: 1Gi
+  warm:
+    # Service area bbox is warmed to areaMaxZoom, the world to worldMaxZoom.
+    areaMaxZoom: 14
+    worldMaxZoom: 5
+    # The single list of font stacks. The map style's text-font entries must
+    # use exactly these (OpenFreeMap's liberty style uses all three; italic is
+    # for water and park labels). Glyph ranges 0-1279 are warmed per stack.
+    fonts:
+      - Noto Sans Regular
+      - Noto Sans Bold
+      - Noto Sans Italic
+    # Upstream sprite base path, served at /tiles/<this path>.{json,png}
+    # and @2x variants. The hash segment changes when OpenFreeMap rebuilds
+    # it, so after any upstream bump re-check the style's sprite URL and
+    # update this and the map style together.
+    sprite: sprites/ofm_f384/ofm
+
 keycloak:
   # hack/up.sh overrides this from KEYCLOAK_IMAGE in deploy/platform/versions.env.
   image: quay.io/keycloak/keycloak:26.8.2

@@ -20,6 +20,14 @@ spec:
     - matches:
         - path:
             type: PathPrefix
+            value: /tiles
+      backendRefs:
+        - name: tiles
+          namespace: {{ .Values.namespaces.infra }}
+          port: 80
+    - matches:
+        - path:
+            type: PathPrefix
             value: /api/trips
       filters:
         - type: ExtensionRef
@@ -91,7 +99,7 @@ spec:
           namespace: {{ .Values.namespaces.infra }}
           port: 80
 ---
-# osrm and keycloak live in the infra namespace; the GatewayExtension
+# osrm, keycloak and tiles live in the infra namespace; the GatewayExtension
 # fetches Keycloak's JWKS from there too.
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
@@ -115,3 +123,6 @@ spec:
     - group: ""
       kind: Service
       name: keycloak
+    - group: ""
+      kind: Service
+      name: tiles
