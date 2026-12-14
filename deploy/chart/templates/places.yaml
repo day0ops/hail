@@ -1,0 +1,84 @@
+{{- /*
+places is a dedicated template, not a services: entry, because it needs an
+initContainer that copies the gazetteer out of the data image into an
+emptyDir.
+*/ -}}
+{{- $selector := include "hail.selector" (dict "svc" dict "name" "places") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: places
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $selector | nindent 4 }}
+    app.kubernetes.io/part-of: hail
+spec:
+  replicas: {{ .Values.places.replicas }}
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $selector | nindent 8 }}
+        app.kubernetes.io/part-of: hail
+    spec:
+      initContainers:
+        - name: gazetteer
+          image: {{ .Values.placesData.image.repository }}:{{ .Values.placesData.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["cp", "/data/gazetteer.jsonl", "/gazetteer/gazetteer.jsonl"]
+          volumeMounts:
+            - name: gazetteer
+              mountPath: /gazetteer
+      containers:
+        - name: places
+          image: {{ .Values.image.registry }}/hail-places:{{ .Values.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: PLACES_DATA
+              value: /gazetteer/gazetteer.jsonl
+            - name: OSRM_URL
+              value: {{ tpl .Values.osrmURL . | quote }}
+          volumeMounts:
+            - name: gazetteer
+              mountPath: /gazetteer
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- .Values.places.resources | toYaml | nindent 12 }}
+      volumes:
+        - name: gazetteer
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: places
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $selector | nindent 4 }}
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    {{- $selector | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      appProtocol: http

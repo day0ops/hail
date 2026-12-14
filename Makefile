@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: test test-integration lint image-osrm images up down e2e spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: test test-integration lint image-osrm image-places-data images up down e2e spike-up spike-down spike-images spike-workloads spike-check
 
 test:
 	go test ./...
@@ -47,8 +47,25 @@ image-osrm:
 		-f images/osrm/Dockerfile \
 		images/osrm
 
-# Builds every service with ko and loads the images, plus hail-osrm:dev,
-# into the kind cluster (created if missing).
+# Builds the places gazetteer image (images/places-data) from the same pinned
+# extract as the OSRM image.
+image-places-data:
+	set -a; \
+	source deploy/platform/versions.env; \
+	source images/osrm/extract.env; \
+	set +a; \
+	$(CONTAINER_CLI) build \
+		--build-arg DEBIAN_IMAGE="$$DEBIAN_IMAGE" \
+		--build-arg BUSYBOX_IMAGE="$$BUSYBOX_IMAGE" \
+		--build-arg EXTRACT_URL="$$EXTRACT_URL" \
+		--build-arg EXTRACT_SHA256="$$EXTRACT_SHA256" \
+		--build-arg SF_BBOX="$$SF_BBOX" \
+		-t hail-places-data:dev \
+		-f images/places-data/Dockerfile \
+		images/places-data
+
+# Builds every service with ko and loads the images, plus hail-osrm:dev and
+# hail-places-data:dev, into the kind cluster (created if missing).
 images:
 	hack/images.sh
 

@@ -46,6 +46,24 @@ spec:
     - matches:
         - path:
             type: PathPrefix
+            value: /api/places
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: places
+          port: 80
+    - matches:
+        - path:
+            type: PathPrefix
             value: /api/query/ops
       filters:
         - type: ExtensionRef

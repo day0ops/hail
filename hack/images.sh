@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds every service with ko straight into the kind cluster (created if
-# missing) and loads the hail-osrm image next to them. Images are tagged
-# `dev` plus a per-run tag: ko's kind.local output is otherwise digest-only,
-# and kind-loaded images have no repo digests to pin. Idempotent.
+# missing) and loads the hail-osrm and hail-places-data images next to them.
+# Images are tagged `dev` plus a per-run tag: ko's kind.local output is
+# otherwise digest-only, and kind-loaded images have no repo digests to pin.
+# Idempotent.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,24 +47,27 @@ build_services() {
   )
 }
 
-load_osrm() {
-  local local_ref=hail-osrm:dev kind_ref=kind.local/hail-osrm:$IMAGE_TAG
+# Loads a locally built image ($1, built by make target $2) into kind as
+# kind.local/hail-$3:$IMAGE_TAG.
+load_data_image() {
+  local local_ref=$1 target=$2 name=$3 kind_ref=kind.local/hail-$3:$IMAGE_TAG
   if ! "$CONTAINER_CLI" image inspect "$local_ref" >/dev/null 2>&1; then
     echo "Building $local_ref (downloads the OSM extract)..."
-    make -C "$REPO_ROOT" image-osrm
+    make -C "$REPO_ROOT" "$target"
   fi
   # Retag so containerd sees the same name under docker and podman (podman
-  # would otherwise store it as localhost/hail-osrm:dev).
+  # would otherwise store it as localhost/$local_ref).
   "$CONTAINER_CLI" tag "$local_ref" "$kind_ref"
   local tmp
   tmp="$(mktemp -d)"
-  "$CONTAINER_CLI" save -o "$tmp/osrm.tar" "$kind_ref"
+  "$CONTAINER_CLI" save -o "$tmp/$name.tar" "$kind_ref"
   echo "Loading $kind_ref into kind cluster '$CLUSTER_NAME'..."
-  kind load image-archive "$tmp/osrm.tar" --name "$CLUSTER_NAME"
+  kind load image-archive "$tmp/$name.tar" --name "$CLUSTER_NAME"
   rm -rf "$tmp"
 }
 
 build_services
-load_osrm
+load_data_image hail-osrm:dev image-osrm osrm
+load_data_image hail-places-data:dev image-places-data places-data
 echo "$IMAGE_TAG" > "$BIN_DIR/.image-tag"
 echo "Images are loaded into kind cluster '$CLUSTER_NAME'."

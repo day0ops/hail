@@ -21,6 +21,23 @@ osrm:
     # Empty means appVersion.
     tag: ""
 
+# The gazetteer data image the places initContainer copies from.
+placesData:
+  image:
+    repository: ghcr.io/day0ops/hail-places-data
+    # Empty means appVersion.
+    tag: ""
+
+# The places search service (templates/places.yaml, in the app namespace).
+places:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
 postgres:
   # hack/up.sh overrides this from POSTGRES_VERSION in deploy/platform/versions.env.
   image: postgres:19.0-alpine
