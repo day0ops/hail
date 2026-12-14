@@ -1,4 +1,4 @@
-/** Error parsed from the httpx.ErrorBody shape: {"error":{"code","message"}}. */
+/** Error parsed from the httpx.ErrorBody shape {"error":{"code","message"}} or a flat {"code","message"} body. */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -25,9 +25,14 @@ async function toApiError(res: Response): Promise<ApiError> {
   let code = "unknown";
   let message = res.statusText || `HTTP ${res.status}`;
   try {
-    const body = (await res.json()) as { error?: { code?: string; message?: string } };
-    if (body.error?.code) code = body.error.code;
-    if (body.error?.message) message = body.error.message;
+    const body = (await res.json()) as {
+      error?: { code?: string; message?: string };
+      code?: string;
+      message?: string;
+    };
+    // OSRM errors are flat {"code","message"} rather than the httpx shape.
+    code = body.error?.code ?? body.code ?? code;
+    message = body.error?.message ?? body.message ?? message;
   } catch {
     // Non-JSON error body (a gateway 401/503): keep the status text.
   }

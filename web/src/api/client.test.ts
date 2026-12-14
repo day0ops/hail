@@ -52,6 +52,12 @@ describe("apiFetch", () => {
     });
   });
 
+  it("maps a flat OSRM error body to ApiError", async () => {
+    fetchMock.mockResolvedValue(json({ code: "NoRoute", message: "Impossible route" }, 400));
+
+    await expect(apiFetch("/api/route/x")).rejects.toMatchObject({ status: 400, code: "NoRoute", message: "Impossible route" });
+  });
+
   it("falls back to the status for a non-JSON error", async () => {
     fetchMock.mockResolvedValue(new Response("upstream down", { status: 503, statusText: "Service Unavailable" }));
 

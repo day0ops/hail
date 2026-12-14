@@ -353,9 +353,50 @@ a.nav__link:hover {
 
   .panel {
     top: auto;
-    bottom: 14px;
+    bottom: 36px;
     left: 14px;
     width: calc(100% - 28px);
     padding: 18px;
   }
+}
+
+/* Map (always the light Soft style, in both app themes) */
+
+.map,
+.map > .map__canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.map__attribution {
+  position: absolute;
+  right: 10px;
+  bottom: calc(var(--map-pad-bottom, 0px) + 6px);
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgba(255, 253, 249, 0.8);
+  color: #6f685c;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.map__attribution a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.map__attribution a:hover {
+  color: #3a362d;
+  text-decoration: underline;
+}
+
+.car-marker {
+  width: 28px;
+  height: 52px;
+  filter: drop-shadow(0 3px 5px rgba(20, 23, 28, 0.4));
+}
+
+.car-marker svg {
+  display: block;
 }

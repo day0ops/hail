@@ -9,6 +9,17 @@ export default defineConfig({
     outDir: "../services/web/dist",
     emptyOutDir: false,
     sourcemap: false,
+    // MapLibre ships as one prebuilt 1.09 MB module that cannot split further;
+    // it gets its own chunk below, and the limit sits just above it.
+    chunkSizeWarningLimit: 1150,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Kept apart from app code, which changes far more often, so it stays cached across releases.
+          groups: [{ name: "maplibre", test: /node_modules[\\/]maplibre-gl[\\/]/ }],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",
