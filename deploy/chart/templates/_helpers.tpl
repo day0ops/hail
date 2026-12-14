@@ -13,3 +13,15 @@ app: {{ .svc.app | default .name }}
 version: {{ .svc.version }}
 {{- end }}
 {{- end -}}
+
+{{/* A Secret key's existing value, or a random base64 value on first
+install, kept stable on every later upgrade (same idiom as quoteKey).
+Args: ns, name (the Secret), key, length (random char count, default 32). */}}
+{{- define "hail.generatedSecretValue" -}}
+{{- $existing := lookup "v1" "Secret" .ns .name -}}
+{{- if $existing -}}
+{{- index $existing.data .key -}}
+{{- else -}}
+{{- randAlphaNum (.length | default 32) | b64enc -}}
+{{- end -}}
+{{- end -}}

@@ -1,0 +1,157 @@
+{{- $ns := .Values.namespaces.infra }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: {{ $ns }}
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: hail
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+        app.kubernetes.io/part-of: hail
+    spec:
+      initContainers:
+        # Renders the realm import's hail-join/hail-admin placeholder
+        # secrets into a pod-local emptyDir with yq (exact JSON path, not
+        # textual sed -- the generated secrets are arbitrary strings that
+        # could contain sed-significant characters), using the real
+        # generated secrets from keycloak-credentials. Keycloak's own
+        # realm-import does not do env-var substitution on client-secret
+        # fields (verified directly), so this is done before Keycloak ever
+        # reads the file; the real secrets never appear in the ConfigMap.
+        # The image already bundles both a shell and yq, so this never
+        # needs network access at pod startup.
+        - name: render-realm
+          image: {{ .Values.keycloak.realmRenderImage }}
+          env:
+            - name: HAIL_JOIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-credentials
+                  key: HAIL_JOIN_CLIENT_SECRET
+            - name: HAIL_ADMIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-credentials
+                  key: HAIL_ADMIN_CLIENT_SECRET
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              yq -o=json -p=json '
+                (.clients[] | select(.clientId == "hail-join") | .secret) = strenv(HAIL_JOIN_CLIENT_SECRET) |
+                (.clients[] | select(.clientId == "hail-admin") | .secret) = strenv(HAIL_ADMIN_CLIENT_SECRET)
+              ' /realm-template/hail-realm.json > /realm-import/hail-realm.json
+              if grep -q "REPLACED-BY-RENDER-REALM-INITCONTAINER" /realm-import/hail-realm.json; then
+                echo "render-realm: placeholder secret still present after substitution" >&2
+                exit 1
+              fi
+          volumeMounts:
+            - name: realm-template
+              mountPath: /realm-template
+              readOnly: true
+            - name: realm-import
+              mountPath: /realm-import
+        # Waits for Postgres to accept connections so Keycloak never
+        # crash-loops against a database that isn't up yet.
+        - name: wait-for-postgres
+          image: {{ .Values.postgres.image }}
+          command:
+            - sh
+            - -c
+            - until pg_isready -h postgres -p 5432; do echo waiting for postgres; sleep 2; done
+      containers:
+        - name: keycloak
+          image: {{ .Values.keycloak.image }}
+          # Production mode (not start-dev), realm imported at startup.
+          args: ["start", "--import-realm"]
+          env:
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL
+              value: "jdbc:postgresql://postgres.{{ $ns }}:5432/keycloak"
+            - name: KC_DB_USERNAME
+              value: {{ .Values.postgres.user | quote }}
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_PASSWORD
+            # Hostname v2 (default in Keycloak 26): includes the relative
+            # path itself (see values.yaml), so this pins the issuer/every
+            # browser- and kgateway-facing URL to the exact same string,
+            # http://localhost:8080/auth/realms/hail.
+            - name: KC_HOSTNAME
+              value: {{ printf "%s%s" .Values.keycloak.publicURL .Values.keycloak.relativePath | quote }}
+            - name: KC_HTTP_RELATIVE_PATH
+              value: {{ .Values.keycloak.relativePath | quote }}
+            # Postgres-to-Keycloak and kgateway-to-Keycloak hops are inside
+            # the mesh's own mTLS; no app-layer TLS needed here.
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: {{ .Values.keycloak.adminUsername | quote }}
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-credentials
+                  key: KEYCLOAK_ADMIN_PASSWORD
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: health
+              containerPort: 9000
+          readinessProbe:
+            httpGet:
+              # The management interface's health paths inherit
+              # KC_HTTP_RELATIVE_PATH too (unlike the spike's probe, which
+              # had no relative path to inherit).
+              path: {{ .Values.keycloak.relativePath }}/health/ready
+              port: health
+            initialDelaySeconds: 20
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.keycloak.relativePath }}/health/live
+              port: health
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          volumeMounts:
+            - name: realm-import
+              mountPath: /opt/keycloak/data/import
+          resources:
+            {{- .Values.keycloak.resources | toYaml | nindent 12 }}
+      volumes:
+        - name: realm-template
+          configMap:
+            name: keycloak-realm
+        - name: realm-import
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: {{ $ns }}
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    app: keycloak
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      appProtocol: http

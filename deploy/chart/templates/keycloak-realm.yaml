@@ -1,0 +1,284 @@
+{{/*
+Realm "hail", imported at Keycloak startup (spec section 9).
+
+Built as a Helm data structure (not hand-written JSON text) and serialized
+with toPrettyJson, so comma/brace bookkeeping across 25 users and 4 clients
+can't silently produce invalid JSON.
+
+User ids are pinned (never Keycloak-auto-generated) so a later phase's
+seeded ride history can reference them. Scheme: group-0000 = sim riders
+(suffix = 2-digit rider number), group-0001 = demo riders, group-0002 =
+spammer, group-0003 = ops, group-0004 = e2e test fixtures, e.g. sim-rider-03 is
+00000000-0000-0000-0000-000000000003.
+*/}}
+{{- $ns := .Values.namespaces.infra }}
+{{- $joinSecretB64 := include "hail.generatedSecretValue" (dict "ns" $ns "name" "keycloak-credentials" "key" "HAIL_JOIN_CLIENT_SECRET") }}
+{{- $adminSecretB64 := include "hail.generatedSecretValue" (dict "ns" $ns "name" "keycloak-credentials" "key" "HAIL_ADMIN_CLIENT_SECRET") }}
+{{- $adminPasswordB64 := include "hail.generatedSecretValue" (dict "ns" $ns "name" "keycloak-credentials" "key" "KEYCLOAK_ADMIN_PASSWORD") }}
+
+{{/* Public demo-only keypair committed to the repo: never use it for real. */}}
+{{- $signingKey := .Files.Get "files/keycloak-demo-signing-key.pem" | trim }}
+{{- $signingCert := .Files.Get "files/keycloak-demo-signing-cert.pem" | trim }}
+
+{{- $simPw := .Values.keycloak.testPasswords.simRider }}
+{{- $fixturePw := .Values.keycloak.testPasswords.fixture }}
+
+{{/* Flat tier/roles claims: Keycloak's default role claim is nested
+(realm_access.roles), so every client gets its own copy of these two
+mappers to emit top-level "tier" and "roles" claims instead. */}}
+{{- $flatClaimMappers := list
+  (dict
+    "name" "realm-roles-flat"
+    "protocol" "openid-connect"
+    "protocolMapper" "oidc-usermodel-realm-role-mapper"
+    "consentRequired" false
+    "config" (dict
+      "claim.name" "roles"
+      "jsonType.label" "String"
+      "multivalued" "true"
+      "access.token.claim" "true"
+      "id.token.claim" "true"
+      "userinfo.token.claim" "true"
+    )
+  )
+  (dict
+    "name" "tier-attribute"
+    "protocol" "openid-connect"
+    "protocolMapper" "oidc-usermodel-attribute-mapper"
+    "consentRequired" false
+    "config" (dict
+      "user.attribute" "tier"
+      "claim.name" "tier"
+      "jsonType.label" "String"
+      "access.token.claim" "true"
+      "id.token.claim" "true"
+      "userinfo.token.claim" "true"
+    )
+  )
+}}
+
+{{/* Rider-facing clients (hail-sim, hail-web) add the API audience, which
+the gateway requires; hail-join/hail-admin tokens deliberately lack it. */}}
+{{- $audienceMapper := dict
+  "name" "api-audience"
+  "protocol" "openid-connect"
+  "protocolMapper" "oidc-audience-mapper"
+  "consentRequired" false
+  "config" (dict
+    "included.custom.audience" .Values.keycloak.audience
+    "access.token.claim" "true"
+    "id.token.claim" "false"
+  )
+}}
+{{- $riderClaimMappers := append $flatClaimMappers $audienceMapper }}
+
+{{/* hail-join/hail-admin's "secret" fields below are never-real
+placeholders: Keycloak's own realm import does NOT do any property/env-var
+substitution on client-secret fields (verified directly against the real
+26.8.2 image -- both "$(env:VAR)" and "${env.VAR}" import as the literal
+text, unchanged). The Keycloak Deployment's render-realm initContainer
+overwrites these two fields with the real generated secrets (read from the
+keycloak-credentials Secret) via yq, into a pod-local emptyDir, before
+Keycloak ever reads the file -- the real values never appear in this
+ConfigMap. */}}
+{{- $clients := list
+  (dict
+    "clientId" "hail-web"
+    "enabled" true
+    "protocol" "openid-connect"
+    "publicClient" true
+    "standardFlowEnabled" true
+    "directAccessGrantsEnabled" false
+    "serviceAccountsEnabled" false
+    "redirectUris" (list (printf "%s/*" .Values.keycloak.publicURL))
+    "webOrigins" (list .Values.keycloak.publicURL)
+    "attributes" (dict "pkce.code.challenge.method" "S256")
+    "protocolMappers" $riderClaimMappers
+  )
+  (dict
+    "clientId" "hail-sim"
+    "enabled" true
+    "protocol" "openid-connect"
+    "publicClient" true
+    "standardFlowEnabled" false
+    "directAccessGrantsEnabled" true
+    "serviceAccountsEnabled" false
+    "protocolMappers" $riderClaimMappers
+  )
+  (dict
+    "clientId" "hail-join"
+    "enabled" true
+    "protocol" "openid-connect"
+    "publicClient" false
+    "clientAuthenticatorType" "client-secret"
+    "secret" "REPLACED-BY-RENDER-REALM-INITCONTAINER"
+    "standardFlowEnabled" false
+    "directAccessGrantsEnabled" true
+    "serviceAccountsEnabled" false
+    "attributes" (dict "access.token.lifespan" "300")
+    "protocolMappers" $flatClaimMappers
+  )
+  (dict
+    "clientId" "hail-admin"
+    "enabled" true
+    "protocol" "openid-connect"
+    "publicClient" false
+    "clientAuthenticatorType" "client-secret"
+    "secret" "REPLACED-BY-RENDER-REALM-INITCONTAINER"
+    "standardFlowEnabled" false
+    "directAccessGrantsEnabled" false
+    "serviceAccountsEnabled" true
+    "defaultClientScopes" (list "web-origins" "acr" "profile" "roles" "basic" "email" "kc-admin-api")
+    "protocolMappers" $flatClaimMappers
+  )
+}}
+
+{{- $simRiders := list }}
+{{- range $i := until 20 }}
+{{- $n := add $i 1 }}
+{{- $tier := "standard" }}
+{{- if eq (mod $n 3) 0 }}{{ $tier = "beta" }}{{ end }}
+{{- $simRiders = append $simRiders (dict
+  "id" (printf "00000000-0000-0000-0000-%012d" $n)
+  "username" (printf "sim-rider-%02d" $n)
+  "enabled" true
+  "emailVerified" true
+  "requiredActions" (list)
+  "attributes" (dict "tier" (list $tier))
+  "credentials" (list (dict "type" "password" "value" $simPw "temporary" false))
+) }}
+{{- end }}
+
+{{- $demoRiders := list
+  (dict
+    "id" "00000000-0000-0000-0001-000000000001"
+    "username" "demo-rider-1"
+    "enabled" true
+    "emailVerified" true
+    "requiredActions" (list)
+    "attributes" (dict "tier" (list "beta"))
+    "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+  )
+  (dict
+    "id" "00000000-0000-0000-0001-000000000002"
+    "username" "demo-rider-2"
+    "enabled" true
+    "emailVerified" true
+    "requiredActions" (list)
+    "attributes" (dict "tier" (list "standard"))
+    "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+  )
+}}
+
+{{- $spammer := dict
+  "id" "00000000-0000-0000-0002-000000000001"
+  "username" "spammer-rider"
+  "enabled" true
+  "emailVerified" true
+  "requiredActions" (list)
+  "attributes" (dict "tier" (list "standard"))
+  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+}}
+
+{{- $opsUser := dict
+  "id" "00000000-0000-0000-0003-000000000001"
+  "username" "ops"
+  "enabled" true
+  "emailVerified" true
+  "requiredActions" (list)
+  "attributes" (dict "tier" (list "standard"))
+  "realmRoles" (list "ops")
+  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+}}
+
+{{/* hail-admin's own service account, granted manage-users in this realm
+only (plus the kc-admin-api client scope above -- Keycloak 26 needs both,
+not either, or the Admin API returns 401). */}}
+{{- $serviceAccountUser := dict
+  "username" "service-account-hail-admin"
+  "enabled" true
+  "emailVerified" true
+  "requiredActions" (list)
+  "serviceAccountClientId" "hail-admin"
+  "clientRoles" (dict "realm-management" (list "manage-users"))
+}}
+
+{{/* Valid rider-audience token with no tier claim; exists only for the e2e tier-rule test. */}}
+{{- $noTierUser := dict
+  "id" "00000000-0000-0000-0004-000000000001"
+  "username" "test-no-tier"
+  "enabled" true
+  "emailVerified" true
+  "requiredActions" (list)
+  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+}}
+
+{{- $users := concat $simRiders $demoRiders (list $spammer $opsUser $noTierUser $serviceAccountUser) }}
+
+{{/* Same declarative-user-profile shape as hack/spike/manifests/keycloak.yaml.
+tier/guest are deliberately NOT declared here: they ride on the profile's
+existing unmanagedAttributePolicy: ADMIN_EDIT (same gotcha the spike
+documents for its own "guest" attribute), not a new per-attribute setting --
+Keycloak has no such thing. */}}
+{{- $profileConfig := dict
+  "attributes" (list
+    (dict "name" "username" "permissions" (dict "view" (list "admin" "user") "edit" (list "admin" "user")))
+    (dict "name" "email" "permissions" (dict "view" (list "admin" "user") "edit" (list "admin" "user")))
+    (dict "name" "firstName" "permissions" (dict "view" (list "admin" "user") "edit" (list "admin" "user")))
+    (dict "name" "lastName" "permissions" (dict "view" (list "admin" "user") "edit" (list "admin" "user")))
+  )
+  "unmanagedAttributePolicy" "ADMIN_EDIT"
+}}
+
+{{- $realm := dict
+  "realm" "hail"
+  "enabled" true
+  "sslRequired" "none"
+  "registrationEmailAsUsername" false
+  "accessTokenLifespan" 3600
+  "ssoSessionIdleTimeout" 43200
+  "roles" (dict "realm" (list (dict "name" "ops" "description" "Ops console access for the demo presenter")))
+  "clients" $clients
+  "users" $users
+  "components" (dict
+    "org.keycloak.userprofile.UserProfileProvider" (list
+      (dict
+        "providerId" "declarative-user-profile"
+        "config" (dict "kc.user.profile.config" (list ($profileConfig | toJson)))
+      )
+    )
+    "org.keycloak.keys.KeyProvider" (list
+      (dict
+        "name" "hail-demo-signing-key"
+        "providerId" "rsa"
+        "config" (dict
+          "priority" (list "1000")
+          "enabled" (list "true")
+          "active" (list "true")
+          "privateKey" (list $signingKey)
+          "certificate" (list $signingCert)
+        )
+      )
+    )
+  )
+}}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: keycloak-credentials
+  namespace: {{ $ns }}
+type: Opaque
+data:
+  KEYCLOAK_ADMIN_PASSWORD: {{ $adminPasswordB64 }}
+  HAIL_JOIN_CLIENT_SECRET: {{ $joinSecretB64 }}
+  HAIL_ADMIN_CLIENT_SECRET: {{ $adminSecretB64 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  namespace: {{ $ns }}
+data:
+  hail-realm.json: |
+    {{- $realm | toPrettyJson | nindent 4 }}

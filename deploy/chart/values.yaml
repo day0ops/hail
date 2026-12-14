@@ -21,6 +21,48 @@ osrm:
     # Empty means appVersion.
     tag: ""
 
+postgres:
+  # hack/up.sh overrides this from POSTGRES_VERSION in deploy/platform/versions.env.
+  image: postgres:19.0-alpine
+  user: postgres
+  storage: 2Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+keycloak:
+  # hack/up.sh overrides this from KEYCLOAK_IMAGE in deploy/platform/versions.env.
+  image: quay.io/keycloak/keycloak:26.8.2
+  # hack/up.sh overrides this from YQ_IMAGE in deploy/platform/versions.env.
+  # Renders the realm import's placeholder client secrets with yq before
+  # Keycloak starts.
+  realmRenderImage: mikefarah/yq:4.47.2
+  # PUBLIC_URL (spec 10): the origin browsers and kgateway use, no path.
+  publicURL: http://localhost:8080
+  # KC_HOSTNAME is publicURL + relativePath and must include the path:
+  # Keycloak 26's hostname v2 provider does not append KC_HTTP_RELATIVE_PATH
+  # to a path-less hostname when computing the issuer, which this pins to
+  # http://localhost:8080/auth/realms/hail.
+  relativePath: /auth
+  # Audience the rider clients' tokens carry and the gateway JWT provider requires.
+  audience: hail-api
+  adminUsername: admin
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  # Local-dev-only test fixtures, not secrets (spec 9: "Passwords are fixed
+  # locally"). Read directly by rider-simulator and the E2E suite instead of
+  # being redefined elsewhere.
+  testPasswords:
+    simRider: "hail-sim-rider-test-pw"
+    fixture: "hail-fixture-test-pw"
+
 # Applied to every service unless it sets its own.
 defaultResources:
   requests:

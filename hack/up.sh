@@ -64,9 +64,17 @@ helm upgrade --install hail "$REPO_ROOT/deploy/chart" \
   --set "image.tag=$IMAGE_TAG" \
   --set osrm.image.repository=kind.local/hail-osrm \
   --set "osrm.image.tag=$IMAGE_TAG" \
+  --set "postgres.image=postgres:${POSTGRES_VERSION}" \
+  --set "keycloak.image=$KEYCLOAK_IMAGE" \
+  --set "keycloak.realmRenderImage=$YQ_IMAGE" \
   --wait --timeout 10m
 
 kubectl --context "$CONTEXT" get pods -A -l app.kubernetes.io/part-of=hail
 echo "Hail is up in kind cluster '$CLUSTER_NAME'."
+fixture_pw="$(helm get values hail --kube-context "$CONTEXT" --namespace rideshare --all --output json \
+  | sed -n 's/.*"fixture":"\([^"]*\)".*/\1/p')"
 echo "Kiali: http://localhost:8081/kiali"
 echo "Jaeger: http://localhost:8082"
+echo "Keycloak: http://localhost:8080/auth/realms/hail (admin console: http://localhost:8080/auth/admin, user: admin)"
+echo "Demo logins (local-only fixtures): demo-rider-1, demo-rider-2, ops / ${fixture_pw:-<see keycloak.testPasswords.fixture>}"
+echo "Admin password: kubectl --context $CONTEXT -n rideshare-infra get secret keycloak-credentials -o jsonpath='{.data.KEYCLOAK_ADMIN_PASSWORD}' | base64 -d"
