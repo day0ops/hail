@@ -1,0 +1,65 @@
+{{- $payload := "metadata.filter_metadata['envoy.filters.http.jwt_authn']['payload']" }}
+{{- /* claimsToHeaders skips absent claims, so requiring a valid tier
+guarantees every x-rider-tier a backend sees came from a token. */}}
+{{- $tierRule := printf "'tier' in %s && %s['tier'] in ['standard', 'beta']" $payload $payload }}
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: rider-jwt-provider
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  jwt:
+    providers:
+      - name: rider-jwt
+        issuer: {{ .Values.keycloak.publicURL }}{{ .Values.keycloak.relativePath }}/realms/hail
+        audiences:
+          - {{ .Values.keycloak.audience }}
+        claimsToHeaders:
+          - name: sub
+            header: x-rider-id
+          - name: tier
+            header: x-rider-tier
+        jwks:
+          remote:
+            url: http://keycloak.{{ .Values.namespaces.infra }}.svc.cluster.local:8080{{ .Values.keycloak.relativePath }}/realms/hail/protocol/openid-connect/certs
+            backendRef:
+              name: keycloak
+              namespace: {{ .Values.namespaces.infra }}
+              port: 8080
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: rider-jwt
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  jwtAuth:
+    extensionRef:
+      name: rider-jwt-provider
+  rbac:
+    policy:
+      matchExpressions:
+        - "{{ $tierRule }}"
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: rider-jwt-ops
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  jwtAuth:
+    extensionRef:
+      name: rider-jwt-provider
+  rbac:
+    policy:
+      matchExpressions:
+        # One expression: separate expressions may be evaluated as
+        # alternatives, not both.
+        # 'in', not .contains(): the latter fails CEL evaluation on a list.
+        - "({{ $tierRule }}) && 'ops' in {{ $payload }}['roles']"

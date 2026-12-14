@@ -1,0 +1,25 @@
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: ingress-tracing
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ingress
+  default:
+    httpSettings:
+      tracing:
+        clientSampling: 100
+        randomSampling: 100
+        overallSampling: 100
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: jaeger
+                namespace: observability
+                port: 4317

@@ -55,11 +55,19 @@ for d in driver-simulator rider-simulator; do
   fi
 done
 
+# The chart owns the rideshare namespace, but helm needs it to exist to store
+# the release. Create it and mark it as helm-owned so the chart adopts it.
+kubectl --context "$CONTEXT" create namespace rideshare --dry-run=client -o yaml \
+  | kubectl --context "$CONTEXT" apply -f - >/dev/null
+kubectl --context "$CONTEXT" label namespace rideshare app.kubernetes.io/managed-by=Helm --overwrite
+kubectl --context "$CONTEXT" annotate namespace rideshare \
+  meta.helm.sh/release-name=hail meta.helm.sh/release-namespace=rideshare --overwrite
+
 # --wait covers every Deployment and the NATS StatefulSet, in all namespaces
 # the release owns.
 helm upgrade --install hail "$REPO_ROOT/deploy/chart" \
   --kube-context "$CONTEXT" \
-  --namespace rideshare --create-namespace \
+  --namespace rideshare \
   --set image.registry=kind.local \
   --set "image.tag=$IMAGE_TAG" \
   --set osrm.image.repository=kind.local/hail-osrm \
@@ -68,6 +76,13 @@ helm upgrade --install hail "$REPO_ROOT/deploy/chart" \
   --set "keycloak.image=$KEYCLOAK_IMAGE" \
   --set "keycloak.realmRenderImage=$YQ_IMAGE" \
   --wait --timeout 10m
+
+# helm --wait does not cover the proxies kgateway and istiod create for the
+# Gateways.
+for gw in ingress waypoint; do
+  kubectl --context "$CONTEXT" -n rideshare wait "gateway/$gw" --for=condition=Programmed --timeout=180s
+  kubectl --context "$CONTEXT" -n rideshare wait "deploy/$gw" --for=condition=Available --timeout=180s
+done
 
 kubectl --context "$CONTEXT" get pods -A -l app.kubernetes.io/part-of=hail
 echo "Hail is up in kind cluster '$CLUSTER_NAME'."
