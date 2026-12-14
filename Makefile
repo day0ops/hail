@@ -58,7 +58,7 @@ up:
 down:
 	hack/down.sh
 
-# Needs `make up`; drives the deployed ride loop through port-forwards.
+# Needs `make up`; drives the deployed ride loop through the kgateway ingress.
 # -timeout comfortably exceeds twice the combined worst-case bound of both
 # tests (see rideDeadline/outageFollowBudget in test/e2e/ride_test.go), so a
 # real hang still fails through a bounded internal wait (and its own

@@ -28,9 +28,9 @@ const (
 )
 
 // keycloakToken runs a direct grant for username against the public
-// hail-sim client, through Keycloak port-forwarded at port, and returns the
-// access token.
-func keycloakToken(t *testing.T, port int, username, password string) string {
+// hail-sim client, through baseURL (the gateway, or a Keycloak
+// port-forward), and returns the access token.
+func keycloakToken(t *testing.T, baseURL, username, password string) string {
 	t.Helper()
 	form := url.Values{
 		"grant_type": {"password"},
@@ -38,7 +38,7 @@ func keycloakToken(t *testing.T, port int, username, password string) string {
 		"username":   {username},
 		"password":   {password},
 	}
-	tokenURL := fmt.Sprintf("http://127.0.0.1:%d/auth/realms/%s/protocol/openid-connect/token", port, keycloakRealm)
+	tokenURL := fmt.Sprintf("%s/auth/realms/%s/protocol/openid-connect/token", baseURL, keycloakRealm)
 	resp, err := httpClient.PostForm(tokenURL, form)
 	if err != nil {
 		t.Fatalf("direct grant for %s: %v", username, err)
@@ -66,9 +66,10 @@ func keycloakToken(t *testing.T, port int, username, password string) string {
 // as top-level claims (spec 9): a nested realm_access.roles claim would
 // leave Roles empty here.
 type tokenClaims struct {
-	Issuer string   `json:"iss"`
-	Tier   string   `json:"tier"`
-	Roles  []string `json:"roles"`
+	Subject string   `json:"sub"`
+	Issuer  string   `json:"iss"`
+	Tier    string   `json:"tier"`
+	Roles   []string `json:"roles"`
 	// Audience is a string or an array in a JWT; see audiences.
 	Audience json.RawMessage `json:"aud"`
 }
@@ -106,24 +107,66 @@ func decodeClaims(t *testing.T, token string) tokenClaims {
 	return claims
 }
 
+// kcURL is the base URL of a Keycloak port-forward on port.
+func kcURL(port int) string { return fmt.Sprintf("http://127.0.0.1:%d", port) }
+
 // keycloakPodReplacedTimeout bounds how long the restart assertion waits
 // for a new Keycloak pod to appear and become Ready: production-mode
 // Keycloak recomputes its build-time options on every start, which takes
 // noticeably longer than a dev-mode boot.
 const keycloakPodReplacedTimeout = 3 * time.Minute
 
+// jwksKids returns the sorted key ids Keycloak publishes for the realm,
+// through baseURL.
+func jwksKids(t *testing.T, baseURL string) []string {
+	t.Helper()
+	resp, err := httpClient.Get(fmt.Sprintf("%s/auth/realms/%s/protocol/openid-connect/certs", baseURL, keycloakRealm))
+	if err != nil {
+		t.Fatalf("fetch JWKS: %v", err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Keys []struct {
+			Kid string `json:"kid"`
+		} `json:"keys"`
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fetch JWKS: status %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("fetch JWKS: decode: %v", err)
+	}
+	kids := make([]string, 0, len(body.Keys))
+	for _, k := range body.Keys {
+		kids = append(kids, k.Kid)
+	}
+	slices.Sort(kids)
+	return kids
+}
+
 // TestKeycloakRealmImport asserts the realm import's seeded sim-rider-01
 // user can sign in through hail-sim with the issuer pinned by KC_HOSTNAME,
-// and that both still hold after a Keycloak pod replacement -- proving the
-// pinned signing key (and the realm's imported data generally) survives a
-// restart instead of being dropped or regenerated against the fresh pod.
+// and that after a Keycloak pod replacement the published signing keys are
+// unchanged and a token issued before the restart is still accepted by the
+// gateway -- proving the pinned signing key (and the realm's imported data
+// generally) survives a restart instead of being regenerated.
 func TestKeycloakRealmImport(t *testing.T) {
 	const rider = "sim-rider-01"
 
 	port := portForward(t, "rideshare-infra", "keycloak", 8080)
-	token := keycloakToken(t, port, rider, simRiderPassword)
+	token := keycloakToken(t, kcURL(port), rider, simRiderPassword)
 	if iss := decodeClaims(t, token).Issuer; iss != expectedIssuer {
 		t.Fatalf("token issuer = %q, want %q", iss, expectedIssuer)
+	}
+	kidsBefore := jwksKids(t, kcURL(port))
+	if len(kidsBefore) == 0 {
+		t.Fatalf("realm publishes no signing keys")
+	}
+
+	// demo-rider-1 has no simulator traffic, so /me/trip is a plain 200.
+	preRestart := demoRider(t, 1)
+	if status, _, err := send(&preRestart, http.MethodGet, queryURL+"/me/trip", nil); err != nil || status != http.StatusOK {
+		t.Fatalf("pre-restart token rejected by the gateway: status %d, err %v", status, err)
 	}
 
 	oldPod := kubectl(t, "-n", "rideshare-infra", "get", "pod", "-l", "app=keycloak", "-o", "name")
@@ -148,9 +191,15 @@ func TestKeycloakRealmImport(t *testing.T) {
 	// The original port-forward tunnels to the deleted pod's IP and is now
 	// dead; open a fresh one, which resolves the Service to the new pod.
 	port2 := portForward(t, "rideshare-infra", "keycloak", 8080)
-	token2 := keycloakToken(t, port2, rider, simRiderPassword)
+	token2 := keycloakToken(t, kcURL(port2), rider, simRiderPassword)
 	if iss := decodeClaims(t, token2).Issuer; iss != expectedIssuer {
 		t.Fatalf("token issuer after restart = %q, want %q", iss, expectedIssuer)
+	}
+	if kidsAfter := jwksKids(t, kcURL(port2)); !slices.Equal(kidsBefore, kidsAfter) {
+		t.Fatalf("JWKS kids changed across restart: before %v, after %v", kidsBefore, kidsAfter)
+	}
+	if status, _, err := send(&preRestart, http.MethodGet, queryURL+"/me/trip", nil); err != nil || status != http.StatusOK {
+		t.Fatalf("pre-restart token rejected after restart: status %d, err %v", status, err)
 	}
 }
 
@@ -163,7 +212,7 @@ func TestKeycloakRealmFlatClaims(t *testing.T) {
 
 	// sim-rider-03 is beta per rider-simulator's betaEvery=3 rule
 	// (services/rider-simulator/internal/riders/riders.go).
-	betaToken := keycloakToken(t, port, "sim-rider-03", simRiderPassword)
+	betaToken := keycloakToken(t, kcURL(port), "sim-rider-03", simRiderPassword)
 	if tier := decodeClaims(t, betaToken).Tier; tier != "beta" {
 		t.Fatalf("sim-rider-03 token tier claim = %q, want %q", tier, "beta")
 	}
@@ -172,7 +221,7 @@ func TestKeycloakRealmFlatClaims(t *testing.T) {
 		t.Fatalf("sim-rider-03 token aud claim = %v, want it to contain %q", aud, "hail-api")
 	}
 
-	opsToken := keycloakToken(t, port, "ops", fixturePassword)
+	opsToken := keycloakToken(t, kcURL(port), "ops", fixturePassword)
 	if roles := decodeClaims(t, opsToken).Roles; !slices.Contains(roles, "ops") {
 		t.Fatalf("ops token roles claim = %v, want it to contain %q", roles, "ops")
 	}

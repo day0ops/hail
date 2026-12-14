@@ -1,12 +1,15 @@
 //go:build e2e
 
-// Package e2e drives the deployed ride loop through kubectl port-forwards
-// into the kind cluster created by `make up`.
+// Package e2e drives the deployed ride loop through the public kgateway
+// ingress at http://localhost:8080 with real Keycloak tokens, against the kind
+// cluster created by `make up`. NATS is the only port-forward, used to read
+// internal state (KV buckets) the public API does not expose.
 package e2e
 
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +17,10 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +37,11 @@ import (
 )
 
 const (
+	// gatewayURL is the kind cluster's public ingress, mapped to the host.
+	gatewayURL = "http://localhost:8080"
+	tripURL    = gatewayURL + "/api/trips"
+	queryURL   = gatewayURL + "/api/query"
+
 	tripDeploy   = "deploy/trip-service"
 	pollEvery    = 500 * time.Millisecond
 	settleWindow = 15 * time.Second
@@ -106,34 +116,69 @@ type riderView struct {
 
 var httpClient = &http.Client{Timeout: 10 * time.Second}
 
-// request sends a request as rider and decodes a 2xx JSON response into out
-// (when non-nil).
-func request(rider, method, url string, body, out any) error {
+// rider is a fixture user with a Keycloak access token. sub is the id the
+// gateway forwards as x-rider-id, so it is also the rider's key in NATS KV.
+type rider struct {
+	username string
+	sub      string
+	token    string
+}
+
+// login signs username in through the gateway's /auth route.
+func login(t *testing.T, username, password string) rider {
+	t.Helper()
+	token := keycloakToken(t, gatewayURL, username, password)
+	return rider{username: username, sub: decodeClaims(t, token).Subject, token: token}
+}
+
+// demoRider returns a demo fixture rider. The rider-simulator drives
+// sim-rider-01..20 continuously, so the suite must never use those.
+func demoRider(t *testing.T, n int) rider {
+	return login(t, fmt.Sprintf("demo-rider-%d", n), fixturePassword)
+}
+
+// send sends a request as r (anonymous when nil) and returns the status and
+// body. opts adjust the request before it is sent.
+func send(r *rider, method, url string, body any, opts ...func(*http.Request)) (int, []byte, error) {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("marshal body: %w", err)
+			return 0, nil, fmt.Errorf("marshal body: %w", err)
 		}
 		rdr = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, url, rdr)
 	if err != nil {
-		return fmt.Errorf("new request: %w", err)
+		return 0, nil, fmt.Errorf("new request: %w", err)
 	}
-	req.Header.Set("x-rider-id", rider)
-	req.Header.Set("x-rider-tier", "standard")
+	if r != nil {
+		req.Header.Set("Authorization", "Bearer "+r.token)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	for _, o := range opts {
+		o(req)
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", method, url, err)
+		return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("%s %s: status %d: %s", method, url, resp.StatusCode, data)
+	return resp.StatusCode, data, nil
+}
+
+// request sends a request as r and decodes a 2xx JSON response into out
+// (when non-nil).
+func request(r *rider, method, url string, body, out any, opts ...func(*http.Request)) error {
+	status, data, err := send(r, method, url, body, opts...)
+	if err != nil {
+		return err
+	}
+	if status/100 != 2 {
+		return fmt.Errorf("%s %s: status %d: %s", method, url, status, data)
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -144,16 +189,20 @@ func request(rider, method, url string, body, out any) error {
 }
 
 // doJSON is request that fails the test on any error.
-func doJSON(t *testing.T, rider, method, url string, body, out any) {
+func doJSON(t *testing.T, r rider, method, url string, body, out any, opts ...func(*http.Request)) {
 	t.Helper()
-	if err := request(rider, method, url, body, out); err != nil {
+	if err := request(&r, method, url, body, out, opts...); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func currentTrip(rider, queryURL string) (*tripView, error) {
+func withHeader(k, v string) func(*http.Request) {
+	return func(req *http.Request) { req.Header.Set(k, v) }
+}
+
+func currentTrip(r rider) (*tripView, error) {
 	var v riderView
-	if err := request(rider, http.MethodGet, queryURL+"/me/trip", nil, &v); err != nil {
+	if err := request(&r, http.MethodGet, queryURL+"/me/trip", nil, &v); err != nil {
 		return nil, err
 	}
 	return v.Trip, nil
@@ -177,23 +226,23 @@ func keyAbsent(ctx context.Context, kvb jetstream.KeyValue, key, heldBy string) 
 
 // waitIdle lets an active ride left by an earlier run finish and release
 // active_rides/<rider>, so the rider can book again.
-func waitIdle(t *testing.T, rider, queryURL string, activeRides jetstream.KeyValue) {
+func waitIdle(t *testing.T, r rider, activeRides jetstream.KeyValue) {
 	t.Helper()
 	ctx := context.Background()
 	deadline := time.Now().Add(rideDeadline)
 	for time.Now().Before(deadline) {
-		tr, err := currentTrip(rider, queryURL)
+		tr, err := currentTrip(r)
 		if err == nil && (tr == nil || tr.State.Terminal()) {
-			if ok, _ := keyAbsent(ctx, activeRides, rider, ""); ok {
+			if ok, _ := keyAbsent(ctx, activeRides, r.sub, ""); ok {
 				return
 			}
 		}
 		if tr != nil && !tr.State.Terminal() {
-			t.Logf("rider %s has active trip %s (%s) from an earlier run, waiting", rider, tr.ID, tr.State)
+			t.Logf("rider %s has active trip %s (%s) from an earlier run, waiting", r.username, tr.ID, tr.State)
 		}
 		time.Sleep(5 * time.Second)
 	}
-	t.Fatalf("rider %s still has an active ride after %s; cancel it or wait for it to expire (active_rides TTL 30m)", rider, rideDeadline)
+	t.Fatalf("rider %s still has an active ride after %s; cancel it or wait for it to expire (active_rides TTL 30m)", r.username, rideDeadline)
 }
 
 func eventually(t *testing.T, what string, timeout time.Duration, ok func() (bool, error)) {
@@ -236,28 +285,23 @@ func kubectl(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// cluster is the deployed ride loop reached through port-forwards.
+// cluster is the deployed ride loop: the public gateway for rider traffic and
+// a NATS port-forward for internal state.
 type cluster struct {
-	tripURL           string
-	queryURL          string
 	activeRides       jetstream.KeyValue
 	driverAssignments jetstream.KeyValue
 	driverPositions   jetstream.KeyValue
 }
 
-// connect port-forwards trip-service, query-service and NATS and opens the
-// KV buckets the tests assert on. It fails fast when trip-service is scaled
-// to zero, which an aborted outage run leaves behind, instead of surfacing
-// it as a port-forward error.
+// connect port-forwards NATS and opens the KV buckets the tests assert on. It
+// fails fast when trip-service is scaled to zero, which an aborted outage run
+// leaves behind, instead of surfacing it as a port-forward error.
 func connect(t *testing.T) cluster {
 	t.Helper()
 	if n := kubectl(t, "-n", "rideshare", "get", tripDeploy, "-o", "jsonpath={.spec.replicas}"); n == "" || n == "0" {
 		t.Fatalf("%s has %q replicas, probably left scaled down by an aborted run; scale it back up first", tripDeploy, n)
 	}
-	c := cluster{
-		tripURL:  fmt.Sprintf("http://127.0.0.1:%d", portForward(t, "rideshare", "trip-service", 80)),
-		queryURL: fmt.Sprintf("http://127.0.0.1:%d", portForward(t, "rideshare", "query-service", 80)),
-	}
+	var c cluster
 	natsPort := portForward(t, "rideshare-infra", "nats", 4222)
 
 	nc, err := nats.Connect(fmt.Sprintf("nats://127.0.0.1:%d", natsPort))
@@ -388,32 +432,37 @@ func (c cluster) waitIdleDriverNearPickup(t *testing.T) {
 	t.Logf("nearest idle driver was %.0f m from pickup, found after %s", nearestFound, time.Since(start).Round(time.Second))
 }
 
-// book quotes and books a ride for rider, once any earlier ride of theirs
-// has finished, and returns the new trip's id.
-func (c cluster) book(t *testing.T, rider string) string {
+// book quotes and books a ride for r, once any earlier ride of theirs has
+// finished, and returns the new trip's id and the id of the trace its
+// requests carry. opts apply to both the quote and the booking request.
+func (c cluster) book(t *testing.T, r rider, opts ...func(*http.Request)) (tripID, traceID string) {
 	t.Helper()
-	waitIdle(t, rider, c.queryURL, c.activeRides)
+	waitIdle(t, r, c.activeRides)
 	c.waitIdleDriverNearPickup(t)
 
+	// A fixed trace id lets the test find this ride's spans in Jaeger.
+	traceID = strings.ReplaceAll(uuid.NewString(), "-", "")
+	opts = append(opts, withHeader("traceparent", "00-"+traceID+"-"+traceID[:16]+"-01"))
+
 	var q api.QuoteResponse
-	doJSON(t, rider, http.MethodPost, c.tripURL+"/quotes", api.QuoteRequest{
+	doJSON(t, r, http.MethodPost, tripURL+"/quotes", api.QuoteRequest{
 		Pickup:  pickup,
 		Dropoff: dropoff,
-	}, &q)
+	}, &q, opts...)
 	if q.QuoteToken == "" || q.FareCents <= 0 {
 		t.Fatalf("bad quote: %+v", q)
 	}
 
-	tripID := uuid.NewString()
-	doJSON(t, rider, http.MethodPost, c.tripURL+"/rides", api.BookRequest{TripID: tripID, QuoteToken: q.QuoteToken}, nil)
-	t.Logf("booked trip %s for %s, fare %d cents", tripID, rider, q.FareCents)
-	return tripID
+	tripID = uuid.NewString()
+	doJSON(t, r, http.MethodPost, tripURL+"/rides", api.BookRequest{TripID: tripID, QuoteToken: q.QuoteToken}, nil, opts...)
+	t.Logf("booked trip %s for %s, fare %d cents, trace %s", tripID, r.username, q.FareCents, traceID)
+	return tripID, traceID
 }
 
-// follow polls rider's trip until it is Completed, calling onState once per
+// follow polls r's trip until it is Completed, calling onState once per
 // newly observed state with the trip as seen at that state, and returns the
 // completed trip and every state seen.
-func (c cluster) follow(t *testing.T, rider, tripID string, within time.Duration, onState func(tripView)) (tripView, map[api.TripState]bool) {
+func (c cluster) follow(t *testing.T, r rider, tripID string, within time.Duration, onState func(tripView)) (tripView, map[api.TripState]bool) {
 	t.Helper()
 	seen := map[api.TripState]bool{}
 	var lastErr error
@@ -423,7 +472,7 @@ func (c cluster) follow(t *testing.T, rider, tripID string, within time.Duration
 		if time.Now().After(deadline) {
 			t.Fatalf("trip %s not Completed within %s, states seen: %v, last poll error: %v", tripID, within, seen, lastErr)
 		}
-		tr, err := currentTrip(rider, c.queryURL)
+		tr, err := currentTrip(r)
 		lastErr = err
 		if err == nil && tr != nil && tr.ID == tripID && !seen[tr.State] {
 			t.Logf("trip %s: %s after %s", tripID, tr.State, time.Since(start).Round(time.Second))
@@ -442,13 +491,13 @@ func (c cluster) follow(t *testing.T, rider, tripID string, within time.Duration
 	}
 }
 
-// tripAfterOutage reads rider's current trip, retrying only transport
-// errors (a port-forward blip) for a short bounded time, never a wrong state.
-func (c cluster) tripAfterOutage(t *testing.T, rider string) *tripView {
+// tripAfterOutage reads r's current trip, retrying only transport errors
+// (a connection blip) for a short bounded time, never a wrong state.
+func (c cluster) tripAfterOutage(t *testing.T, r rider) *tripView {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		tr, err := currentTrip(rider, c.queryURL)
+		tr, err := currentTrip(r)
 		var netErr net.Error
 		if err == nil || !errors.As(err, &netErr) || time.Now().After(deadline) {
 			if err != nil {
@@ -493,14 +542,14 @@ func (c cluster) waitDriverAtDropoff(t *testing.T, driverID, tripID string, time
 
 // settled checks that the completed trip's payment is captured and both of
 // its KV reservations are released.
-func (c cluster) settled(t *testing.T, rider string, final tripView) {
+func (c cluster) settled(t *testing.T, r rider, final tripView) {
 	t.Helper()
 	if final.DriverID == "" {
 		t.Fatalf("completed trip has no driverId: %+v", final)
 	}
 	ctx := context.Background()
 	eventually(t, "paymentStatus captured", settleWindow, func() (bool, error) {
-		tr, err := currentTrip(rider, c.queryURL)
+		tr, err := currentTrip(r)
 		if err != nil {
 			return false, err
 		}
@@ -509,8 +558,8 @@ func (c cluster) settled(t *testing.T, rider string, final tripView) {
 		}
 		return tr.PaymentStatus == "captured", fmt.Errorf("paymentStatus %q", tr.PaymentStatus)
 	})
-	eventually(t, "active_rides/"+rider+" released", settleWindow, func() (bool, error) {
-		return keyAbsent(ctx, c.activeRides, rider, "")
+	eventually(t, "active_rides/"+r.sub+" released", settleWindow, func() (bool, error) {
+		return keyAbsent(ctx, c.activeRides, r.sub, "")
 	})
 	// The freed driver may already hold a new simulated trip, which counts as released.
 	eventually(t, "driver_assignments/"+final.DriverID+" released", settleWindow, func() (bool, error) {
@@ -521,17 +570,18 @@ func (c cluster) settled(t *testing.T, rider string, final tripView) {
 // TestRideEndToEnd books a ride and follows it to Completed, then checks
 // payment capture and that both KV reservations are released.
 func TestRideEndToEnd(t *testing.T) {
-	const rider = "e2e-rider"
+	r := demoRider(t, 1)
 	c := connect(t)
-	tripID := c.book(t, rider)
+	tripID, traceID := c.book(t, r)
 
-	final, seen := c.follow(t, rider, tripID, rideDeadline, nil)
+	final, seen := c.follow(t, r, tripID, rideDeadline, nil)
 	for _, s := range []api.TripState{api.TripDriverAssigned, api.TripDriverArrived, api.TripInProgress} {
 		if !seen[s] {
 			t.Errorf("never observed state %s, states seen: %v", s, seen)
 		}
 	}
-	c.settled(t, rider, final)
+	c.settled(t, r, final)
+	assertTraceThroughMesh(t, traceID)
 }
 
 // podDeleteTimeout bounds how long the outage test waits for trip-service's
@@ -569,7 +619,7 @@ const outageFollowBudget = rideDeadline + podDeleteTimeout + outageArrivalTimeou
 // driver simulator keeps re-sending complete against a downed service, and
 // the trip still completes and is paid once trip-service is back.
 func TestRideSurvivesTripServiceOutage(t *testing.T) {
-	const rider = "e2e-outage-rider"
+	r := demoRider(t, 1)
 	c := connect(t)
 	replicas := kubectl(t, "-n", "rideshare", "get", tripDeploy, "-o", "jsonpath={.spec.replicas}")
 	restore := func() {
@@ -582,9 +632,9 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 		}
 	})
 
-	tripID := c.book(t, rider)
+	tripID, _ := c.book(t, r)
 	outageRan := false
-	final, _ := c.follow(t, rider, tripID, outageFollowBudget, func(tr tripView) {
+	final, _ := c.follow(t, r, tripID, outageFollowBudget, func(tr tripView) {
 		if tr.State != api.TripInProgress {
 			return
 		}
@@ -602,7 +652,7 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 		// trip must still be InProgress: Completed here would mean
 		// trip-service accepted a complete while it was supposed to be
 		// down.
-		after := c.tripAfterOutage(t, rider)
+		after := c.tripAfterOutage(t, r)
 		if after == nil || after.ID != tripID || after.State != api.TripInProgress {
 			t.Fatalf("trip %s not InProgress at the end of the outage (trip %+v): the outage did not span the trip's completion", tripID, after)
 		}
@@ -613,5 +663,211 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 	if !outageRan {
 		t.Fatalf("trip %s was never observed InProgress, so trip-service was not taken down mid-trip", tripID)
 	}
-	c.settled(t, rider, final)
+	c.settled(t, r, final)
+}
+
+// jaegerURL is the Jaeger v2 query API exposed on the host.
+const jaegerURL = "http://localhost:8082"
+
+// traceTimeout bounds how long spans may lag behind the request that
+// produced them.
+const traceTimeout = 30 * time.Second
+
+type otlpAttr struct {
+	Key   string `json:"key"`
+	Value struct {
+		StringValue string `json:"stringValue"`
+	} `json:"value"`
+}
+
+type otlpTrace struct {
+	Result struct {
+		ResourceSpans []struct {
+			Resource struct {
+				Attributes []otlpAttr `json:"attributes"`
+			} `json:"resource"`
+			ScopeSpans []struct {
+				Spans []struct {
+					Attributes []otlpAttr `json:"attributes"`
+				} `json:"spans"`
+			} `json:"scopeSpans"`
+		} `json:"resourceSpans"`
+	} `json:"result"`
+}
+
+func attr(attrs []otlpAttr, key string) string {
+	for _, a := range attrs {
+		if a.Key == key {
+			return a.Value.StringValue
+		}
+	}
+	return ""
+}
+
+// matchingService is the waypoint's service.name for matching. Only dispatch
+// calls matching, and dispatch learns of a ride from the RideRequested event,
+// so a matching span in the ride's trace proves the traceparent survived the
+// NATS hop.
+const matchingService = "matching.rideshare.svc.cluster.local"
+
+// assertTraceThroughMesh waits for traceID to hold a span from the ingress
+// gateway, one from the namespace waypoint, and one for matching: one trace
+// per ride across the mesh and the async event hop. The gateway reports
+// service.name "ingress.rideshare". Waypoint spans are named after the
+// destination service, so they are identified by the span attribute
+// istio.canonical_service=waypoint instead.
+func assertTraceThroughMesh(t *testing.T, traceID string) {
+	t.Helper()
+	var services []string
+	eventually(t, "trace "+traceID+" with ingress, waypoint and matching spans", traceTimeout, func() (bool, error) {
+		status, body, err := send(nil, http.MethodGet, jaegerURL+"/api/v3/traces/"+traceID, nil)
+		if err != nil {
+			return false, err
+		}
+		if status != http.StatusOK {
+			return false, fmt.Errorf("jaeger status %d: %.200s", status, body)
+		}
+		var tr otlpTrace
+		if err := json.Unmarshal(body, &tr); err != nil {
+			return false, fmt.Errorf("decode trace: %w", err)
+		}
+		var ingress, waypoint, matching bool
+		services = services[:0]
+		for _, rs := range tr.Result.ResourceSpans {
+			name := attr(rs.Resource.Attributes, "service.name")
+			services = append(services, name)
+			ingress = ingress || name == "ingress.rideshare"
+			matching = matching || name == matchingService
+			for _, ss := range rs.ScopeSpans {
+				for _, sp := range ss.Spans {
+					waypoint = waypoint || attr(sp.Attributes, "istio.canonical_service") == "waypoint"
+				}
+			}
+		}
+		return ingress && waypoint && matching, fmt.Errorf("ingress=%t waypoint=%t matching=%t, service names found: %v", ingress, waypoint, matching, services)
+	})
+	t.Logf("trace %s spans services %v", traceID, services)
+}
+
+// TestForgedRiderHeaderIsOverwritten books as demo-rider-2 (standard tier)
+// while sending x-rider-id for demo-rider-1 and x-rider-tier beta. The
+// gateway must overwrite both from the token, so the trip belongs to
+// demo-rider-2 and demo-rider-1 never sees it. Only the rider id is observable
+// through the public API: quotes price identically for beta and standard.
+func TestForgedRiderHeaderIsOverwritten(t *testing.T) {
+	attacker, victim := demoRider(t, 2), demoRider(t, 1)
+	c := connect(t)
+	// The victim must hold no ride of their own, or the absent-key check below is meaningless.
+	waitIdle(t, victim, c.activeRides)
+
+	tripID, _ := c.book(t, attacker, withHeader("x-rider-id", victim.sub), withHeader("x-rider-tier", "beta"))
+	// Cancel through the public API so the next test finds the rider idle.
+	t.Cleanup(func() {
+		if err := request(&attacker, http.MethodPost, tripURL+"/rides/"+tripID+"/cancel", nil, nil); err != nil {
+			t.Errorf("cancel trip %s: %v", tripID, err)
+		}
+		waitIdle(t, attacker, c.activeRides)
+	})
+
+	eventually(t, "trip visible to the token's owner", settleWindow, func() (bool, error) {
+		tr, err := currentTrip(attacker)
+		if err != nil {
+			return false, err
+		}
+		return tr != nil && tr.ID == tripID, fmt.Errorf("current trip %+v", tr)
+	})
+	// The victim may have an older finished trip; only the new one matters.
+	if tr, err := currentTrip(victim); err != nil || (tr != nil && tr.ID == tripID) {
+		t.Fatalf("forged x-rider-id leaked the trip to the victim: trip %+v, err %v", tr, err)
+	}
+	ctx := context.Background()
+	if absent, _ := keyAbsent(ctx, c.activeRides, attacker.sub, ""); absent {
+		t.Errorf("active_rides/%s not held by the token's owner", attacker.sub)
+	}
+	if absent, _ := keyAbsent(ctx, c.activeRides, victim.sub, ""); !absent {
+		t.Errorf("active_rides/%s held: the forged x-rider-id won", victim.sub)
+	}
+}
+
+// TestOpsRouteRequiresOpsRole asserts /api/query/ops/* needs a token with the
+// ops realm role.
+func TestOpsRouteRequiresOpsRole(t *testing.T) {
+	const url = queryURL + "/ops/snapshot"
+	ops := login(t, "ops", fixturePassword)
+	rider1 := demoRider(t, 1)
+
+	for _, tc := range []struct {
+		name string
+		who  *rider
+		want int
+	}{
+		{"no token", nil, http.StatusUnauthorized},
+		{"rider token", &rider1, http.StatusForbidden},
+		{"ops token", &ops, http.StatusOK},
+	} {
+		status, body, err := send(tc.who, http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if status != tc.want {
+			t.Errorf("%s: status %d, want %d (body %.200s)", tc.name, status, tc.want, body)
+		}
+	}
+}
+
+// TestAdminServiceAccountTokenRejected asserts a valid realm token without
+// the rider audience (hail-admin's service account) is rejected.
+func TestAdminServiceAccountTokenRejected(t *testing.T) {
+	enc := kubectl(t, "-n", "rideshare-infra", "get", "secret", "keycloak-credentials",
+		"-o", "jsonpath={.data.HAIL_ADMIN_CLIENT_SECRET}")
+	secret, err := base64.StdEncoding.DecodeString(enc)
+	if err != nil {
+		t.Fatalf("decode hail-admin client secret: %v", err)
+	}
+	form := url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"hail-admin"},
+		"client_secret": {string(secret)},
+	}
+	resp, err := httpClient.PostForm(gatewayURL+"/auth/realms/"+keycloakRealm+"/protocol/openid-connect/token", form)
+	if err != nil {
+		t.Fatalf("client_credentials grant for hail-admin: %v", err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		AccessToken string `json:"access_token"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&body) != nil || body.AccessToken == "" {
+		t.Fatalf("client_credentials grant for hail-admin: status %d, no access_token", resp.StatusCode)
+	}
+	if aud := decodeClaims(t, body.AccessToken).audiences(); slices.Contains(aud, "hail-api") {
+		t.Fatalf("hail-admin token unexpectedly has aud %v", aud)
+	}
+
+	admin := rider{username: "hail-admin", token: body.AccessToken}
+	status, respBody, err := send(&admin, http.MethodGet, queryURL+"/me/trip", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Envoy's jwt_authn answers an audience mismatch with 403, not 401.
+	if status != http.StatusForbidden || !strings.Contains(string(respBody), "Audiences") {
+		t.Errorf("admin service-account token: status %d, want 403 audience rejection (body %.200s)", status, respBody)
+	}
+}
+
+// TestTierlessTokenRejected asserts a valid, correctly scoped token with no
+// tier claim is rejected, so a forged x-rider-tier can never reach a backend
+// (claimsToHeaders skips absent claims).
+func TestTierlessTokenRejected(t *testing.T) {
+	r := login(t, "test-no-tier", fixturePassword)
+	if tier := decodeClaims(t, r.token).Tier; tier != "" {
+		t.Fatalf("test-no-tier token has tier %q, want none", tier)
+	}
+	status, body, err := send(&r, http.MethodGet, queryURL+"/me/trip", nil, withHeader("x-rider-tier", "beta"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusForbidden {
+		t.Errorf("GET /me/trip with tierless token: status %d, want 403 (body %.200s)", status, body)
+	}
 }
