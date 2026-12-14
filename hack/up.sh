@@ -17,6 +17,16 @@ source "$REPO_ROOT/deploy/platform/versions.env"
 detect_kind_provider
 ensure_cluster
 
+# A cluster created before the Kiali/Jaeger port mappings existed is reused
+# by ensure_cluster but cannot serve them.
+published_ports="$("$CONTAINER_CLI" port "${CLUSTER_NAME}-control-plane" 2>/dev/null || true)"
+for port in 8081 8082; do
+  if [[ "$published_ports" != *":${port}"* ]]; then
+    echo "ERROR: kind cluster '$CLUSTER_NAME' does not publish host port $port (it predates the Kiali/Jaeger mappings). Run 'make down && make up'." >&2
+    exit 1
+  fi
+done
+
 CONTEXT="kind-${CLUSTER_NAME}"
 PROFILE="${PROFILE:-oss}"
 
@@ -29,6 +39,7 @@ if [[ "$node_images" != *"kind.local/hail-trip-service"* ]]; then
 fi
 
 install_mesh
+install_observability
 
 IMAGE_TAG="$(cat "$REPO_ROOT/bin/.image-tag" 2>/dev/null || echo dev)"
 
@@ -57,3 +68,5 @@ helm upgrade --install hail "$REPO_ROOT/deploy/chart" \
 
 kubectl --context "$CONTEXT" get pods -A -l app.kubernetes.io/part-of=hail
 echo "Hail is up in kind cluster '$CLUSTER_NAME'."
+echo "Kiali: http://localhost:8081/kiali"
+echo "Jaeger: http://localhost:8082"

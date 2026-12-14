@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Mesh and gateway platform install: Gateway API CRDs, Istio ambient, and
-# kgateway (OSS by default, Solo Enterprise for kgateway when
-# PROFILE=enterprise and SOLO_LICENSE_KEY is set). Sourced by hack/up.sh,
-# never executed directly. install_mesh needs CONTEXT (the kubectl context
-# of the target cluster) and deploy/platform/versions.env's variables
-# already in the caller's scope.
+# Mesh, gateway and observability platform install: Gateway API CRDs, Istio
+# ambient, kgateway (OSS by default, Solo Enterprise for kgateway when
+# PROFILE=enterprise and SOLO_LICENSE_KEY is set), and Prometheus/Jaeger/Kiali.
+# Sourced by hack/up.sh, never executed directly. install_mesh and
+# install_observability need CONTEXT (the kubectl context of the target
+# cluster) and deploy/platform/versions.env's variables already in the
+# caller's scope.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -201,4 +202,180 @@ install_mesh() {
   fi
   # Put the kgateway control plane in the ambient mesh.
   kubectl --context "$CONTEXT" label namespace kgateway-system istio.io/dataplane-mode=ambient --overwrite
+}
+
+# install_observability
+# Deploys Jaeger (OTLP ingest for the mesh-wide Telemetry resource installed
+# here too), Prometheus and Kiali into the "observability" namespace. Makes
+# real the jaeger.observability.svc.cluster.local:4317 address install_mesh's
+# otel-tracing extensionProvider already points at.
+install_observability() {
+  echo "Deploying the observability namespace (ambient, no waypoint) and Jaeger ${JAEGER_VERSION}..."
+  # Jaeger's all-in-one bundles collector, query and in-memory storage in one
+  # process; JAEGER_LISTEN_HOST moves its bind address from localhost to
+  # 0.0.0.0 so the container's ports are reachable from other pods. Only
+  # query-http gets a pinned nodePort (the kind host-port mapping target);
+  # otlp-grpc/otlp-http get auto-assigned node ports since nothing outside
+  # the cluster calls them directly.
+  kubectl --context "$CONTEXT" apply -f - <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    istio.io/dataplane-mode: ambient
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: observability
+  labels:
+    app: jaeger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jaeger
+  template:
+    metadata:
+      labels:
+        app: jaeger
+    spec:
+      containers:
+        - name: jaeger
+          image: ${JAEGER_IMAGE}
+          env:
+            - name: JAEGER_LISTEN_HOST
+              value: "0.0.0.0"
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: query-http
+              containerPort: 16686
+          readinessProbe:
+            httpGet:
+              path: /
+              port: query-http
+            initialDelaySeconds: 2
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+  namespace: observability
+spec:
+  type: NodePort
+  selector:
+    app: jaeger
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+      # The chart's kgateway ListenerPolicy sends traces here over gRPC;
+      # without appProtocol: grpc, its Envoy cluster defaults to
+      # HTTP/1.1 and every span export fails.
+      appProtocol: grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+    - name: query-http
+      port: 16686
+      targetPort: query-http
+      nodePort: 30082
+---
+# Lets the chart's ingress-tracing ListenerPolicy in "rideshare" reach this
+# cross-namespace Service; a ReferenceGrant lives in the target's namespace.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-rideshare-tracing
+  namespace: observability
+spec:
+  from:
+    - group: gateway.kgateway.dev
+      kind: ListenerPolicy
+      namespace: rideshare
+  to:
+    - group: ""
+      kind: Service
+      name: jaeger
+---
+# Mesh-wide: every waypoint picks this up via the otel-tracing
+# extensionProvider install_istio_ambient already configured, so east-west
+# and ingress-through-waypoint hops both get a span.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: mesh-default
+  namespace: istio-system
+spec:
+  tracing:
+    - providers:
+        - name: otel-tracing
+      randomSamplingPercentage: 100
+EOF
+  kubectl --context "$CONTEXT" -n observability wait deploy/jaeger --for=condition=Available --timeout=120s
+
+  echo "Installing Prometheus ${PROMETHEUS_CHART_VERSION}..."
+  helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null
+  helm repo update prometheus-community >/dev/null
+  # Only the Prometheus server itself is needed (Kiali's service graph and
+  # the 5s scrape interval); the chart's alertmanager/kube-state-metrics/
+  # node-exporter/pushgateway extras are disabled to stay within the laptop
+  # resource guideline.
+  helm upgrade --install prometheus prometheus-community/prometheus \
+    --version "$PROMETHEUS_CHART_VERSION" \
+    --namespace observability \
+    --kube-context "$CONTEXT" \
+    --set alertmanager.enabled=false \
+    --set kube-state-metrics.enabled=false \
+    --set prometheus-node-exporter.enabled=false \
+    --set prometheus-pushgateway.enabled=false \
+    --set server.global.scrape_interval=5s \
+    --set server.global.scrape_timeout=5s
+  kubectl --context "$CONTEXT" -n observability wait deploy/prometheus-server --for=condition=Available --timeout=180s
+
+  echo "Installing Kiali ${KIALI_CHART_VERSION}..."
+  helm repo add kiali https://kiali.org/helm-charts >/dev/null
+  helm repo update kiali >/dev/null
+  # anonymous auth: no login flow exists yet (a later phase), and this is a
+  # disposable local kind cluster, not anything public. Kiali's own default
+  # for external_services.prometheus.url assumes Prometheus lives in the
+  # Istio control plane namespace (istio-system); it doesn't here, so it's
+  # pointed explicitly at this Prometheus's in-cluster Service. Istio's
+  # control plane needs no override: Kiali's own default already assumes
+  # istio-system, which is where it actually is.
+  helm upgrade --install kiali kiali/kiali-server \
+    --version "$KIALI_CHART_VERSION" \
+    --namespace observability \
+    --kube-context "$CONTEXT" \
+    --set auth.strategy=anonymous \
+    --set deployment.image_pull_policy=IfNotPresent \
+    --set external_services.prometheus.url=http://prometheus-server.observability.svc.cluster.local:80
+  kubectl --context "$CONTEXT" -n observability wait deploy/kiali --for=condition=Available --timeout=180s
+
+  # The kiali-server chart only creates a ClusterIP Service for its web UI;
+  # this separate NodePort Service exposes it on the kind host-port mapping
+  # (8081 -> 30081) instead of fighting the chart's values schema for one.
+  kubectl --context "$CONTEXT" apply -f - <<EOF
+apiVersion: v1
+kind: Service
+metadata:
+  name: kiali-nodeport
+  namespace: observability
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: kiali
+    app.kubernetes.io/instance: kiali
+  ports:
+    - name: http
+      port: 20001
+      targetPort: 20001
+      nodePort: 30081
+EOF
 }
