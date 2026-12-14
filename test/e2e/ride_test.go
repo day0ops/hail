@@ -55,7 +55,7 @@ func portForward(t *testing.T, ns, svc string, remotePort int) int {
 		t.Fatalf("find free port: %v", err)
 	}
 	local := l.Addr().(*net.TCPAddr).Port
-	l.Close()
+	_ = l.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var stderr bytes.Buffer
@@ -84,7 +84,7 @@ func portForward(t *testing.T, ns, svc string, remotePort int) int {
 		default:
 		}
 		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", local), time.Second); err == nil {
-			c.Close()
+			_ = c.Close()
 			return local
 		}
 		time.Sleep(200 * time.Millisecond)
