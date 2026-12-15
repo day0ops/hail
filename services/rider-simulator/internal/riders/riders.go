@@ -23,20 +23,37 @@ import (
 	"github.com/day0ops/hail/pkg/events"
 	"github.com/day0ops/hail/pkg/geo"
 	"github.com/day0ops/hail/pkg/httpx"
+	"github.com/day0ops/hail/pkg/sim"
 )
 
-// Simulation parameters.
+// Simulation parameters. The ride loop alone must produce at least 20
+// bookings a minute (spec 12) so every matching scenario has evidence
+// without test traffic, even in its slower minutes: a cycle takes about
+// two minutes, so 75-85 trips stay active. maxActive plus the 100-guest
+// cap plus 10 idle drivers must fit driver-simulator's 200-driver fleet.
+// defaultRiders must not exceed the realm's sim riders.
 const (
-	defaultRiders    = 20
+	defaultRiders    = 90
 	defaultBrowseQPS = 20
-	minActive        = 10
-	maxActive        = 15
-	retargetEvery    = 60 * time.Second
-	minTripMeters    = 1500
-	pollEvery        = 2 * time.Second
-	minIdle          = 5 * time.Second
-	maxIdle          = 20 * time.Second
-	errorBackoff     = 3 * time.Second
+	minActive        = 75
+	maxActive        = 85
+	// startSpread staggers the riders' first rides over about one cycle,
+	// from when each can first quote; starting together, they would book
+	// in one wave every cycle.
+	startSpread   = 2 * time.Minute
+	retargetEvery = 60 * time.Second
+	minTripMeters = 500
+	// maxTripMeters keeps the trip leg near sim.TripTarget: at the median
+	// road factor, its road distance takes TripTarget at sim.MaxSpeed.
+	maxTripMeters = sim.MaxSpeed * float64(sim.TripTarget/time.Second) / sim.PickupRoadFactor
+	// A rider re-quotes from a new pickup until the quoted pickup ETA is
+	// within maxPickupETA, and books the last quote after maxQuotes.
+	maxPickupETA = sim.TripTarget
+	maxQuotes    = 10
+	pollEvery    = 2 * time.Second
+	minIdle      = 1 * time.Second
+	maxIdle      = 5 * time.Second
+	errorBackoff = 3 * time.Second
 	// giveUpAfter matches the active_rides TTL: past it the reservation has
 	// expired and waiting on the trip is pointless.
 	giveUpAfter = 30 * time.Minute
@@ -95,7 +112,7 @@ type Config struct {
 	QueryURL string
 	// BrowseQPS is the browsing quote rate; 0 disables browsing.
 	BrowseQPS int
-	// Riders is the simulated rider count (default 20).
+	// Riders is the simulated rider count (default 90).
 	Riders   int
 	HTTP     *http.Client
 	Identity Identity
@@ -113,6 +130,8 @@ type Simulator struct {
 	gate *gate
 	// browseLog throttles browse failure logging.
 	browseLog *throttle
+	// readyLog throttles logging of riders not yet able to quote.
+	readyLog *throttle
 }
 
 // New validates cfg, fills defaults and returns a Simulator.
@@ -147,7 +166,12 @@ func New(cfg Config) (*Simulator, error) {
 	if cfg.Tick == nil {
 		cfg.Tick = realTick
 	}
-	return &Simulator{cfg: cfg, gate: newGate(), browseLog: &throttle{now: cfg.Now, every: browseLogEvery}}, nil
+	return &Simulator{
+		cfg:       cfg,
+		gate:      newGate(),
+		browseLog: &throttle{now: cfg.Now, every: browseLogEvery},
+		readyLog:  &throttle{now: cfg.Now, every: browseLogEvery},
+	}, nil
 }
 
 // ParseBrowseQPS parses the BROWSE_QPS value: empty means the default of 20,
@@ -201,6 +225,15 @@ func (s *Simulator) retarget(ctx context.Context, rng *rand.Rand) {
 
 // runRider loops one rider through its ride cycle until ctx is done.
 func (s *Simulator) runRider(ctx context.Context, idx int, rng *rand.Rand) {
+	// The stagger starts once the rider can quote: riders that wait out a
+	// fresh install's start-up would otherwise all retry in step and book
+	// in waves.
+	if s.awaitReady(ctx, idx, rng) != nil {
+		return
+	}
+	if s.cfg.Sleep(ctx, time.Duration(rng.Int63n(int64(startSpread)))) != nil {
+		return
+	}
 	for ctx.Err() == nil {
 		if s.gate.acquire(ctx) != nil {
 			return
@@ -218,6 +251,30 @@ func (s *Simulator) runRider(ctx context.Context, idx int, rng *rand.Rand) {
 		}
 		if s.cfg.Sleep(ctx, pause) != nil {
 			return
+		}
+	}
+}
+
+// awaitReady returns once rider idx gets a quote, which also needs its
+// token, retrying after errorBackoff to 2x errorBackoff.
+func (s *Simulator) awaitReady(ctx context.Context, idx int, rng *rand.Rand) error {
+	for {
+		pickup, dropoff := pickPair(rng)
+		status, _, err := s.post(ctx, idx, s.cfg.TripURL+"/quotes", api.QuoteRequest{Pickup: pickup, Dropoff: dropoff}, "")
+		if err == nil && status == http.StatusOK {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			err = fmt.Errorf("status %d", status)
+		}
+		if s.readyLog.allow() {
+			log.Printf("rider-simulator: waiting for a first quote: %v", err)
+		}
+		if err := s.cfg.Sleep(ctx, errorBackoff+time.Duration(rng.Int63n(int64(errorBackoff)))); err != nil {
+			return err
 		}
 	}
 }
@@ -241,17 +298,9 @@ type riderView struct {
 // ride runs one quote, book and wait cycle. It returns nil when the cycle
 // ended normally or the wait was given up.
 func (s *Simulator) ride(ctx context.Context, idx int, rng *rand.Rand) error {
-	pickup, dropoff := pickPair(rng)
-	status, body, err := s.post(ctx, idx, s.cfg.TripURL+"/quotes", api.QuoteRequest{Pickup: pickup, Dropoff: dropoff}, "")
+	q, err := s.quote(ctx, idx, rng)
 	if err != nil {
-		return fmt.Errorf("quote: %w", err)
-	}
-	if status != http.StatusOK {
-		return fmt.Errorf("quote: status %d", status)
-	}
-	var q api.QuoteResponse
-	if err := json.Unmarshal(body, &q); err != nil {
-		return fmt.Errorf("quote: decode: %w", err)
+		return err
 	}
 
 	id, err := uuid.NewRandomFromReader(rng)
@@ -259,7 +308,7 @@ func (s *Simulator) ride(ctx context.Context, idx int, rng *rand.Rand) error {
 		return fmt.Errorf("new trip id: %w", err)
 	}
 	tripID := id.String()
-	status, body, err = s.post(ctx, idx, s.cfg.TripURL+"/rides", api.BookRequest{TripID: tripID, QuoteToken: q.QuoteToken}, "")
+	status, body, err := s.post(ctx, idx, s.cfg.TripURL+"/rides", api.BookRequest{TripID: tripID, QuoteToken: q.QuoteToken}, "")
 	if err != nil {
 		return fmt.Errorf("book: %w", err)
 	}
@@ -279,6 +328,31 @@ func (s *Simulator) ride(ctx context.Context, idx int, rng *rand.Rand) error {
 		return fmt.Errorf("book: status %d", status)
 	}
 	return s.waitTerminal(ctx, idx, tripID)
+}
+
+// quote quotes fresh pairs until one's pickup ETA is within maxPickupETA,
+// keeping the pickup leg no longer than the trip leg, and returns the last
+// quote after maxQuotes tries.
+func (s *Simulator) quote(ctx context.Context, idx int, rng *rand.Rand) (api.QuoteResponse, error) {
+	var q api.QuoteResponse
+	for range maxQuotes {
+		pickup, dropoff := pickPair(rng)
+		status, body, err := s.post(ctx, idx, s.cfg.TripURL+"/quotes", api.QuoteRequest{Pickup: pickup, Dropoff: dropoff}, "")
+		if err != nil {
+			return q, fmt.Errorf("quote: %w", err)
+		}
+		if status != http.StatusOK {
+			return q, fmt.Errorf("quote: status %d", status)
+		}
+		q = api.QuoteResponse{}
+		if err := json.Unmarshal(body, &q); err != nil {
+			return q, fmt.Errorf("quote: decode: %w", err)
+		}
+		if q.PickupEtaSeconds != nil && time.Duration(*q.PickupEtaSeconds)*time.Second <= maxPickupETA {
+			break
+		}
+	}
+	return q, nil
 }
 
 // currentTripID returns the id of the rider's most recent trip.
@@ -331,12 +405,13 @@ func (s *Simulator) waitTerminal(ctx context.Context, idx int, tripID string) er
 	}
 }
 
-// pickPair draws a pickup and drop-off at least minTripMeters apart.
+// pickPair draws a pickup and drop-off between minTripMeters and
+// maxTripMeters apart.
 func pickPair(rng *rand.Rand) (events.Place, events.Place) {
 	pickup := geo.RandomPoint(rng)
 	for {
 		dropoff := geo.RandomPoint(rng)
-		if geo.HaversineMeters(pickup, dropoff) >= minTripMeters {
+		if d := geo.HaversineMeters(pickup, dropoff); d >= minTripMeters && d <= maxTripMeters {
 			return pickup, dropoff
 		}
 	}

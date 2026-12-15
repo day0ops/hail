@@ -16,6 +16,8 @@ type QuoteRequest struct {
 // the quoted fare to the rider and is presented back when booking.
 // ExpiresInSeconds is the same deadline relative to the response, so a
 // client whose clock is skewed from the server's can still time a refresh.
+// PickupEtaSeconds estimates how soon the nearest idle driver could reach
+// the pickup, and is omitted when no idle driver is known.
 type QuoteResponse struct {
 	QuoteToken       string    `json:"quoteToken"`
 	FareCents        int64     `json:"fareCents"`
@@ -23,6 +25,7 @@ type QuoteResponse struct {
 	PricingVersion   string    `json:"pricingVersion"`
 	ExpiresAt        time.Time `json:"expiresAt"`
 	ExpiresInSeconds int       `json:"expiresInSeconds"`
+	PickupEtaSeconds *int      `json:"pickupEtaSeconds,omitempty"`
 }
 
 // BookRequest is the body of trip-service's POST /rides. TripID is minted by

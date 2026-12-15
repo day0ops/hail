@@ -16,6 +16,11 @@ const (
 	StatusOntrip  = "ontrip"
 )
 
+// StaleAfter is how old a driver_positions entry can be before readers
+// skip it: a driver-simulator that stopped writing (crash, pause) must not
+// keep looking like a live driver forever.
+const StaleAfter = 30 * time.Second
+
 // DriverPosition is the value stored at driver_positions/<driverId>: a
 // driver's last known location, heading and speed, plus which trip (if any)
 // it's currently assigned to.

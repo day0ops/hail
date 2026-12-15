@@ -7,10 +7,16 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/day0ops/hail/pkg/geo"
 )
 
 const safety = 10 * time.Second
@@ -118,16 +124,17 @@ func TestParseBrowseQPS(t *testing.T) {
 	}
 }
 
-// TestActiveRidersNeverExceedFifteen measures concurrency at the fake
+// TestActiveRidersStayWithinTarget measures concurrency at the fake
 // servers: a rider is active from its quote until /me/trip reports its trip
-// terminal. No trip ends until 10 riders have been active for holdFor, long
-// enough for every one of the 20 riders to have started, so a simulator with
-// no cap always reaches all 20.
-func TestActiveRidersNeverExceedFifteen(t *testing.T) {
+// terminal. A rider's first quote is its readiness check, not a ride. No trip ends until minActive riders have been active for
+// holdFor, long enough for every one of the defaultRiders riders to have
+// started, so a simulator with no cap always reaches all of them.
+func TestActiveRidersStayWithinTarget(t *testing.T) {
 	const holdFor = 500 * time.Millisecond
 	var (
 		mu        sync.Mutex
 		active    = map[string]string{} // rider -> trip
+		ready     = map[string]bool{}
 		polls     = map[string]int{}
 		max       int
 		heldSince time.Time
@@ -141,11 +148,16 @@ func TestActiveRidersNeverExceedFifteen(t *testing.T) {
 		defer mu.Unlock()
 		switch r.URL.Path {
 		case "/quotes":
+			if !ready[rider] {
+				ready[rider] = true
+				writeJSON(w, 200, map[string]any{"quoteToken": "q"})
+				return
+			}
 			active[rider] = ""
 			if len(active) > max {
 				max = len(active)
 			}
-			if len(active) >= 10 && heldSince.IsZero() {
+			if len(active) >= minActive && heldSince.IsZero() {
 				heldSince = time.Now()
 			}
 			writeJSON(w, 200, map[string]any{"quoteToken": "q"})
@@ -154,7 +166,7 @@ func TestActiveRidersNeverExceedFifteen(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			active[rider] = body.TripID
 			bookings++
-			if bookings == 60 {
+			if bookings == 4*maxActive {
 				close(enough)
 			}
 			writeJSON(w, 200, map[string]any{"id": body.TripID})
@@ -179,15 +191,139 @@ func TestActiveRidersNeverExceedFifteen(t *testing.T) {
 	defer query.Close()
 
 	_, done := start(t, Config{TripURL: trip.URL, QueryURL: query.URL})
-	await(t, "60 bookings", enough, done)
+	await(t, "enough bookings", enough, done)
 
 	mu.Lock()
 	defer mu.Unlock()
-	if max > 15 {
-		t.Fatalf("max concurrent active riders = %d, want <= 15", max)
+	if max > maxActive {
+		t.Fatalf("max concurrent active riders = %d, want <= %d", max, maxActive)
 	}
-	if max < 10 {
-		t.Fatalf("max concurrent active riders = %d, want >= 10", max)
+	if max < minActive {
+		t.Fatalf("max concurrent active riders = %d, want >= %d", max, minActive)
+	}
+}
+
+// TestStaggerStartsAtFirstQuote fails a rider's first quotes: it retries
+// them with the error backoff, and draws its start stagger only once a
+// quote succeeds, right before its first ride.
+func TestStaggerStartsAtFirstQuote(t *testing.T) {
+	const failures = 3
+	var (
+		mu     sync.Mutex
+		events []string
+		quotes int
+		booked = make(chan struct{})
+	)
+	record := func(e string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, e)
+	}
+	trip := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/quotes":
+			mu.Lock()
+			quotes++
+			n := quotes
+			mu.Unlock()
+			if n <= failures {
+				record("quote failed")
+				http.Error(w, "starting", http.StatusServiceUnavailable)
+				return
+			}
+			record("quote")
+			writeJSON(w, 200, map[string]any{"quoteToken": "q"})
+		case "/rides":
+			record("book")
+			mu.Lock()
+			defer mu.Unlock()
+			select {
+			case <-booked:
+			default:
+				close(booked)
+			}
+			writeJSON(w, 200, map[string]any{"id": "t"})
+		}
+	}))
+	defer trip.Close()
+	query := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"trip": map[string]any{"id": "t", "state": "Completed"}})
+	}))
+	defer query.Close()
+	sleep := func(ctx context.Context, d time.Duration) error {
+		if d != retargetEvery {
+			record("sleep " + d.String())
+		}
+		return fastSleep(ctx, d)
+	}
+
+	_, done := start(t, Config{TripURL: trip.URL, QueryURL: query.URL, Riders: 1, Sleep: sleep})
+	await(t, "a booking", booked, done)
+
+	mu.Lock()
+	defer mu.Unlock()
+	first := slices.Index(events, "quote")
+	if first != 2*failures {
+		t.Fatalf("events %v: want %d failed quotes, each followed by a backoff, before the first quote", events, failures)
+	}
+	for i := 0; i < first; i += 2 {
+		var d time.Duration
+		if events[i] != "quote failed" || !strings.HasPrefix(events[i+1], "sleep ") {
+			t.Fatalf("events %v: want failed quotes alternating with backoffs", events)
+		}
+		if d, _ = time.ParseDuration(strings.TrimPrefix(events[i+1], "sleep ")); d < errorBackoff || d >= 2*errorBackoff {
+			t.Fatalf("backoff %v after a failed quote, want [%v, %v)", d, errorBackoff, 2*errorBackoff)
+		}
+	}
+	if len(events) < first+3 || !strings.HasPrefix(events[first+1], "sleep ") || events[first+2] != "quote" {
+		t.Fatalf("events %v: want the stagger right after the first quote, then the ride's quote", events)
+	}
+	if d, _ := time.ParseDuration(strings.TrimPrefix(events[first+1], "sleep ")); d >= startSpread {
+		t.Fatalf("stagger %v, want under %v", d, startSpread)
+	}
+}
+
+func TestDefaultRidersCoverActiveTarget(t *testing.T) {
+	if defaultRiders < maxActive {
+		t.Fatalf("defaultRiders = %d, want >= maxActive %d: a rider holds one trip at a time", defaultRiders, maxActive)
+	}
+}
+
+// TestRealmHasEveryDefaultRider checks that the chart's realm has a
+// sim-rider user for each of the defaultRiders riders: one without a user
+// fails its token grant on every attempt.
+func TestRealmHasEveryDefaultRider(t *testing.T) {
+	realm, err := os.ReadFile("../../../../deploy/chart/templates/keycloak-realm.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := realmSimRidersRe.FindSubmatch(realm)
+	if m == nil {
+		t.Fatal("keycloak-realm.yaml: no $simRiders range found")
+	}
+	n, err := strconv.Atoi(string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < defaultRiders {
+		t.Fatalf("realm has %d sim riders, want >= defaultRiders %d", n, defaultRiders)
+	}
+}
+
+// realmSimRidersRe captures the count of the range that builds the realm's
+// sim riders.
+var realmSimRidersRe = regexp.MustCompile(`(?s)\$simRiders := list \}\}.*?range \$i := until (\d+) \}\}`)
+
+func TestPickPairBoundsTripLeg(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	for range 2000 {
+		pickup, dropoff := pickPair(rng)
+		if !geo.Contains(pickup) || !geo.Contains(dropoff) {
+			t.Fatalf("pickPair = %v, %v, want both inside the service area", pickup, dropoff)
+		}
+		if d := geo.HaversineMeters(pickup, dropoff); d < minTripMeters || d > maxTripMeters {
+			t.Fatalf("pickPair distance = %.0f m, want %d to %.0f", d, minTripMeters, maxTripMeters)
+		}
 	}
 }
 
@@ -412,4 +548,64 @@ func TestGivesUpWaitingOnStuckTrip(t *testing.T) {
 		},
 	})
 	await(t, "second booking after giving up", second, done)
+}
+
+// etaTrip serves quotes numbered from 1, with the number as the token and
+// etas(n) as the nth quote's pickup ETA, and counts the quotes served.
+func etaTrip(t *testing.T, etas func(n int) *int) (url string, quotes func() int) {
+	t.Helper()
+	var (
+		mu sync.Mutex
+		n  int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		writeJSON(w, 200, map[string]any{"quoteToken": fmt.Sprint(n), "pickupEtaSeconds": etas(n)})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return n
+	}
+}
+
+func quoteOnce(t *testing.T, tripURL string) string {
+	t.Helper()
+	s, err := New(Config{TripURL: tripURL, QueryURL: "http://unused", Rand: rand.New(rand.NewSource(1))})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	q, err := s.quote(context.Background(), 0, rand.New(rand.NewSource(1)))
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	return q.QuoteToken
+}
+
+func TestQuoteRetriesUntilPickupIsNear(t *testing.T) {
+	far, near := int(maxPickupETA/time.Second)+1, int(maxPickupETA/time.Second)
+	url, quotes := etaTrip(t, func(n int) *int {
+		switch {
+		case n == 1:
+			return nil
+		case n < 4:
+			return &far
+		default:
+			return &near
+		}
+	})
+	if got := quoteOnce(t, url); got != "4" || quotes() != 4 {
+		t.Fatalf("booked quote %s after %d quotes, want quote 4 after 4", got, quotes())
+	}
+}
+
+func TestQuoteGivesUpAfterMaxQuotes(t *testing.T) {
+	far := int(maxPickupETA/time.Second) + 1
+	url, quotes := etaTrip(t, func(int) *int { return &far })
+	if got, want := quoteOnce(t, url), fmt.Sprint(maxQuotes); got != want || quotes() != maxQuotes {
+		t.Fatalf("booked quote %s after %d quotes, want quote %s after %d", got, quotes(), want, maxQuotes)
+	}
 }

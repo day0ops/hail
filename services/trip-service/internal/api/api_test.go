@@ -104,6 +104,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		ActiveRides:       &kv.Reservations{KV: activeRidesKV},
 		DriverAssignments: &kv.Reservations{KV: driverAssignmentsKV},
 		Positions:         positionsKV,
+		Fleet:             api.NewFleet(),
 		Signer:            signer,
 		Pricing:           &pricing.Client{BaseURL: pricingSrv.URL, HTTPClient: httpx.Client()},
 		Now:               time.Now,

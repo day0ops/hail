@@ -1,50 +1,15 @@
 package fleet
 
 import (
-	"math"
 	"time"
 
 	"github.com/day0ops/hail/pkg/events"
 	"github.com/day0ops/hail/pkg/geo"
 )
 
-// Pacing and cadence values, mirrored in two places; keep all three in sync.
-// The rider web app copies PickupTarget, TripTarget, minSpeed and maxSpeed
-// in web/src/ride/countdown.ts to estimate ETAs before a driver reports a
-// moving speed, and the Playwright suite copies PickupTarget, TripTarget,
-// Dwell and maxSpeed in web/e2e/helpers.ts (PACING) to bound its stage
-// waits.
-const (
-	// TickInterval is the simulation step and the position write cadence
-	// for drivers on a trip.
-	TickInterval = time.Second
-	// PickupTarget and TripTarget are the normalized leg durations.
-	PickupTarget = 20 * time.Second
-	TripTarget   = 60 * time.Second
-	// IdleTarget paces idle cruising legs.
-	IdleTarget = 120 * time.Second
-	// Dwell is the pause between arrive and start so DriverArrived is
-	// visible to the rider.
-	Dwell = 3 * time.Second
-	// IdleWriteEvery is the idle position write cadence. It must stay well
-	// under matching's 30s freshness cutoff.
-	IdleWriteEvery = 3 * time.Second
-
-	// minSpeed and maxSpeed clamp LegSpeed, which paces PickupTarget,
-	// TripTarget and IdleTarget alike. A leg that would need more than
-	// maxSpeed to meet its target takes longer instead of driving faster;
-	// minSpeed keeps short legs from looking frozen. maxSpeed is a
-	// believable mix of city arterials and short highway hops within the
-	// service area.
-	minSpeed = 4.0
-	maxSpeed = 25.0
-)
-
-// LegSpeed returns the speed in m/s that covers distanceM in target,
-// clamped to [minSpeed, maxSpeed].
-func LegSpeed(distanceM float64, target time.Duration) float64 {
-	return math.Min(maxSpeed, math.Max(minSpeed, distanceM/target.Seconds()))
-}
+// IdleWriteEvery is the idle position write cadence. It must stay well
+// under sim.StaleAfter, past which matching skips a driver.
+const IdleWriteEvery = 3 * time.Second
 
 // path is a polyline a driver travels along.
 type path struct {

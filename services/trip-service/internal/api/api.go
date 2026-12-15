@@ -52,6 +52,9 @@ type Server struct {
 	// Positions is the driver_positions KV bucket, read for the driver
 	// profile copied onto DriverAssigned.
 	Positions jetstream.KeyValue
+	// Fleet is the in-memory driver_positions copy quotes read their
+	// pickup ETA from. A nil Fleet omits the ETA.
+	Fleet *Fleet
 	// Signer signs quotes and verifies the quote token presented at booking.
 	Signer *quote.Signer
 	// Pricing calls the pricing service for a quote's fare.

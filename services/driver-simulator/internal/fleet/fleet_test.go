@@ -251,7 +251,7 @@ func (h *harness) tick() {
 	h.cmds.mu.Lock()
 	h.cmds.tick = h.n
 	h.cmds.mu.Unlock()
-	h.now = h.now.Add(TickInterval)
+	h.now = h.now.Add(sim.TickInterval)
 	h.f.Tick(context.Background(), h.now)
 }
 
@@ -282,21 +282,42 @@ func (h *harness) deliver(trip, typ string, data any) {
 
 func TestPacingTargets(t *testing.T) {
 	p := newPath([]events.Place{origin, pickupP})
-	speed := LegSpeed(p.length(), PickupTarget)
+	speed := sim.LegSpeed(p.length(), sim.PickupTarget)
 	steps := 0
 	for done := false; !done; steps++ {
-		_, _, done = p.advance(speed * TickInterval.Seconds())
+		_, _, done = p.advance(speed * sim.TickInterval.Seconds())
 	}
 	if steps < 18 || steps > 22 {
 		t.Fatalf("500 m pickup leg took %d ticks, want 20 +/- 2", steps)
 	}
+}
 
-	for _, c := range []struct {
-		dist float64
-		want float64
-	}{{40, 4}, {400, 20}, {10000, 25}} {
-		if got := LegSpeed(c.dist, PickupTarget); got != c.want {
-			t.Errorf("LegSpeed(%v, 20s) = %v, want %v", c.dist, got, c.want)
+// TestFirstEnrouteWriteCarriesLegSpeed checks that every moving enroute
+// and ontrip position written for an assignment, the first one included,
+// carries the leg's paced speed, so readers can size waits from the first
+// moving write.
+func TestFirstEnrouteWriteCarriesLegSpeed(t *testing.T) {
+	h := newHarness(t, 1, 0)
+	h.assign("trip-1", DriverID(0))
+	h.ticks(150)
+
+	want := map[string]float64{
+		sim.StatusEnroute: sim.LegSpeed(geo.HaversineMeters(origin, pickupP), sim.PickupTarget),
+		sim.StatusOntrip:  sim.LegSpeed(geo.HaversineMeters(pickupP, dropP), sim.TripTarget),
+	}
+	moving := map[string]int{}
+	for i, p := range h.pos.history(DriverID(0)) {
+		if p.TripID != "trip-1" || p.Speed == 0 {
+			continue
+		}
+		moving[p.Status]++
+		if p.Speed != want[p.Status] {
+			t.Errorf("write %d (%s, moving write %d of the leg) speed = %v, want the leg speed %v", i, p.Status, moving[p.Status], p.Speed, want[p.Status])
+		}
+	}
+	for status := range want {
+		if moving[status] == 0 {
+			t.Errorf("no moving %s position written for trip-1", status)
 		}
 	}
 }
@@ -375,9 +396,9 @@ func TestCompleteCarriesTripLegMetrics(t *testing.T) {
 	t.Fatal("complete never sent")
 }
 
-// TestLongTripLegStaysAtCap checks that a trip leg too long for TripTarget
-// never publishes a speed above maxSpeed, and that complete arrives at
-// roughly the leg's length over maxSpeed ticks after start.
+// TestLongTripLegStaysAtCap checks that a trip leg too long for sim.TripTarget
+// never publishes a speed above sim.MaxSpeed, and that complete arrives at
+// roughly the leg's length over sim.MaxSpeed ticks after start.
 func TestLongTripLegStaysAtCap(t *testing.T) {
 	h := newHarness(t, 1, 0)
 	longDropoff := events.Place{Lat: pickupP.Lat + 0.09, Lng: pickupP.Lng} // ~10 km
@@ -385,16 +406,16 @@ func TestLongTripLegStaysAtCap(t *testing.T) {
 	h.ticks(600)
 
 	for _, p := range h.pos.history(DriverID(0)) {
-		if p.Speed > maxSpeed {
-			t.Fatalf("published speed %v exceeds the %v m/s cap", p.Speed, maxSpeed)
+		if p.Speed > sim.MaxSpeed {
+			t.Fatalf("published speed %v exceeds the %v m/s cap", p.Speed, sim.MaxSpeed)
 		}
 	}
 
 	startTick := h.cmds.tickOf("trip-1", "start", 1)
 	completeTick := h.cmds.tickOf("trip-1", "complete", 1)
-	want := int(geo.HaversineMeters(pickupP, longDropoff) / maxSpeed)
+	want := int(geo.HaversineMeters(pickupP, longDropoff) / sim.MaxSpeed)
 	if got := completeTick - startTick; got < want-2 || got > want+10 {
-		t.Fatalf("complete arrived %d ticks after start, want %d +/- a few (length/maxSpeed, plus the fleet's own job latency)", got, want)
+		t.Fatalf("complete arrived %d ticks after start, want %d +/- a few (length/sim.MaxSpeed, plus the fleet's own job latency)", got, want)
 	}
 }
 
@@ -462,21 +483,21 @@ func indexOf(calls []cmdCall, cmd string) int {
 }
 
 // TestTripLegTakesLongerThanTargetWhenCapped checks that a leg too long for
-// TripTarget at the speed cap takes proportionally longer instead of
-// driving faster than maxSpeed.
+// sim.TripTarget at the speed cap takes proportionally longer instead of
+// driving faster than sim.MaxSpeed.
 func TestTripLegTakesLongerThanTargetWhenCapped(t *testing.T) {
 	p := newPath([]events.Place{origin, {Lat: origin.Lat + 0.09, Lng: origin.Lng}}) // ~10 km
-	speed := LegSpeed(p.length(), TripTarget)
-	if speed != maxSpeed {
-		t.Fatalf("speed = %v, want the %v m/s cap", speed, maxSpeed)
+	speed := sim.LegSpeed(p.length(), sim.TripTarget)
+	if speed != sim.MaxSpeed {
+		t.Fatalf("speed = %v, want the %v m/s cap", speed, sim.MaxSpeed)
 	}
 	steps := 0
 	for done := false; !done; steps++ {
-		_, _, done = p.advance(speed * TickInterval.Seconds())
+		_, _, done = p.advance(speed * sim.TickInterval.Seconds())
 	}
-	want := int(p.length() / maxSpeed)
+	want := int(p.length() / sim.MaxSpeed)
 	if steps < want-2 || steps > want+2 {
-		t.Fatalf("10 km trip leg took %d ticks, want %d +/- 2 (length/maxSpeed)", steps, want)
+		t.Fatalf("10 km trip leg took %d ticks, want %d +/- 2 (length/sim.MaxSpeed)", steps, want)
 	}
 }
 

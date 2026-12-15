@@ -97,7 +97,8 @@ type opsQuoteEvent struct {
 
 // handleQuote serves POST /quotes: it calls pricing and returns a signed
 // quote token binding the fare the rider saw to riderID, so booking presents
-// back exactly what was quoted.
+// back exactly what was quoted, plus a pickup ETA computed locally from
+// Fleet so a slow matching never slows a quote.
 func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 	rider, ok := riderFrom(w, r)
 	if !ok {
@@ -155,14 +156,18 @@ func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	httpx.WriteJSON(w, http.StatusOK, contract.QuoteResponse{
+	resp := contract.QuoteResponse{
 		QuoteToken:       token,
 		FareCents:        fareCents,
 		Currency:         currency,
 		PricingVersion:   version,
 		ExpiresAt:        expiresAt,
 		ExpiresInSeconds: int(quoteExpiry / time.Second),
-	})
+	}
+	if eta, ok := s.Fleet.PickupETA(body.Pickup, now); ok {
+		resp.PickupEtaSeconds = &eta
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 // handleBook serves POST /rides: verify the quote, reserve

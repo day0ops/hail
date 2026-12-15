@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	contract "github.com/day0ops/hail/pkg/api"
+	"github.com/day0ops/hail/pkg/events"
 	"github.com/day0ops/hail/pkg/httpx"
 	"github.com/day0ops/hail/services/trip-service/internal/api"
 	"github.com/day0ops/hail/services/trip-service/internal/pricing"
@@ -32,10 +33,10 @@ func (p *publishRecorder) PublishMsg(_ context.Context, msg *nats.Msg, _ ...jets
 	return &jetstream.PubAck{}, nil
 }
 
-// TestQuoteExpiresIn checks that a quote carries its lifetime relative to the
-// response alongside the absolute deadline, so a client with a skewed clock
-// can still time its refresh.
-func TestQuoteExpiresIn(t *testing.T) {
+// newQuoteServer returns a Server that can serve /quotes at now, backed by a
+// fake pricing service and the given fleet.
+func newQuoteServer(t *testing.T, now time.Time, fleet *api.Fleet) (*api.Server, *publishRecorder) {
+	t.Helper()
 	pricingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, contract.PriceResponse{FareCents: 1234, Currency: "USD", Version: "v1"})
 	}))
@@ -45,16 +46,20 @@ func TestQuoteExpiresIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("signer: %v", err)
 	}
-	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	js := &publishRecorder{published: make(chan string, 1)}
-	srv := &api.Server{
+	return &api.Server{
 		Signer:  signer,
 		Pricing: &pricing.Client{BaseURL: pricingSrv.URL, HTTPClient: httpx.Client()},
+		Fleet:   fleet,
 		Now:     func() time.Time { return now },
 		JS:      js,
-	}
+	}, js
+}
 
-	body := fmt.Sprintf(`{"pickup":{"lat":%f,"lng":%f},"dropoff":{"lat":%f,"lng":%f}}`, 37.7749, -122.4194, 37.7849, -122.4094)
+// postQuote quotes a ride from pickup to a fixed dropoff on srv.
+func postQuote(t *testing.T, srv *api.Server, pickup events.Place) contract.QuoteResponse {
+	t.Helper()
+	body := fmt.Sprintf(`{"pickup":{"lat":%f,"lng":%f},"dropoff":{"lat":%f,"lng":%f}}`, pickup.Lat, pickup.Lng, 37.7849, -122.4094)
 	rec := doRequest(srv.Handler(), http.MethodPost, "/quotes", body, true)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
@@ -63,6 +68,16 @@ func TestQuoteExpiresIn(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &q); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
+	return q
+}
+
+// TestQuoteExpiresIn checks that a quote carries its lifetime relative to the
+// response alongside the absolute deadline, so a client with a skewed clock
+// can still time its refresh.
+func TestQuoteExpiresIn(t *testing.T) {
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	srv, js := newQuoteServer(t, now, api.NewFleet())
+	q := postQuote(t, srv, events.Place{Lat: 37.7749, Lng: -122.4194})
 
 	if q.ExpiresInSeconds != 120 {
 		t.Errorf("expiresInSeconds = %d, want 120", q.ExpiresInSeconds)

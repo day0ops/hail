@@ -22,7 +22,8 @@ import (
 	"github.com/day0ops/hail/services/driver-simulator/internal/fleet"
 )
 
-// Fleet sizing.
+// Fleet sizing. maxFleet covers the rider-simulator's trips (up to 85),
+// the 100-guest cap and minIdle, so real riders always find a driver.
 const (
 	initialFleet = 40
 	minIdle      = 10

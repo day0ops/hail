@@ -99,7 +99,7 @@ func (f *Fleet) idleLocked() int {
 }
 
 // callTimeout bounds each outbound call (routing, command, stream read, KV
-// write) below TickInterval, so one slow dependency delays a tick by less
+// write) below sim.TickInterval, so one slow dependency delays a tick by less
 // than a tick and cannot stall the other drivers.
 const callTimeout = 800 * time.Millisecond
 
@@ -214,7 +214,7 @@ func (f *Fleet) routeJob(d *driver, now time.Time) func(context.Context) {
 			return
 		}
 		d.path = newPath(r.Points)
-		d.leg = LegSpeed(d.path.length(), target)
+		d.leg = sim.LegSpeed(d.path.length(), target)
 		if ph == phaseTrip {
 			d.tripDistance = d.path.length()
 			if d.startedAt.IsZero() { // no TripStarted time on record
@@ -275,7 +275,7 @@ func (f *Fleet) sendJob(d *driver, cmd string, now time.Time) func(context.Conte
 		}
 		switch cmd {
 		case cmdArrive:
-			d.phase, d.dwellUntil = phaseStart, now.Add(Dwell)
+			d.phase, d.dwellUntil = phaseStart, now.Add(sim.Dwell)
 		case cmdStart:
 			d.phase, d.path, d.startedAt = phaseTrip, nil, now
 		case cmdComplete:
@@ -434,7 +434,7 @@ type tripWork struct {
 	state  tripState
 }
 
-// Run rebuilds, then ticks every TickInterval and applies live events until
+// Run rebuilds, then ticks every sim.TickInterval and applies live events until
 // ctx is done. The live subscription starts right after the last event
 // Rebuild saw, so none is missed or applied twice. It returns nil on ctx
 // cancellation and an error if the rebuild fails or the event stream stops.
@@ -446,7 +446,7 @@ func (f *Fleet) Run(ctx context.Context) error {
 	defer cancel()
 
 	go func() {
-		t := time.NewTicker(TickInterval)
+		t := time.NewTicker(sim.TickInterval)
 		defer t.Stop()
 		for {
 			select {

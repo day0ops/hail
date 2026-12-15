@@ -82,7 +82,7 @@ func (d *driver) resume(s tripState) {
 
 // step moves the driver one tick along its path and reports arrival.
 func (d *driver) step() {
-	pos, heading, done := d.path.advance(d.leg * TickInterval.Seconds())
+	pos, heading, done := d.path.advance(d.leg * sim.TickInterval.Seconds())
 	d.pos, d.heading, d.speed = pos, heading, d.leg
 	if !done {
 		return
@@ -101,11 +101,11 @@ func (d *driver) step() {
 func (d *driver) routeTarget() (events.Place, time.Duration) {
 	switch d.phase {
 	case phasePickup:
-		return d.pickup, PickupTarget
+		return d.pickup, sim.PickupTarget
 	case phaseTrip:
-		return d.dropoff, TripTarget
+		return d.dropoff, sim.TripTarget
 	}
-	return d.dest, IdleTarget
+	return d.dest, sim.IdleTarget
 }
 
 func (d *driver) status() string {

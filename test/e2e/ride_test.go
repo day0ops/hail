@@ -133,7 +133,7 @@ func login(t *testing.T, username, password string) rider {
 }
 
 // demoRider returns a demo fixture rider. The rider-simulator drives
-// sim-rider-01..20 continuously, so the suite must never use those.
+// every sim-rider-NN user continuously, so the suite must never use those.
 func demoRider(t *testing.T, n int) rider {
 	return login(t, fmt.Sprintf("demo-rider-%d", n), fixturePassword)
 }

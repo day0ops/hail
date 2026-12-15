@@ -1,7 +1,7 @@
 import type { LngLat } from "../map/interpolate";
 import type { DriverPosition } from "./types";
 
-// Mirrors services/driver-simulator/internal/fleet/pacing.go: legs are paced
+// Mirrors pkg/sim/pacing.go: legs are paced
 // to a target duration and clamped to 4-25 m/s.
 const MIN_SPEED = 4;
 const MAX_SPEED = 25;
@@ -10,7 +10,7 @@ const TRIP_TARGET_S = 60;
 
 /**
  * Seconds left on the simulated leg. Below the simulator's minimum speed
- * (a fresh snapshot or the arrival dwell reports 0) the minimum is used, so
+ * (a driver waiting for its route or dwelling at arrival reports 0) the minimum is used, so
  * the countdown neither jumps to infinity nor goes negative.
  */
 export function remainingSeconds(routeRemainingMeters: number, speedMps: number): number {

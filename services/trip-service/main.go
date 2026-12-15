@@ -73,11 +73,19 @@ func main() {
 		log.Fatalf("trip-service: open %s: %v", natsx.DriverPositionsBucket, err)
 	}
 
+	fleet := api.NewFleet()
+	go func() {
+		if err := fleet.Watch(ctx, positionsKV); err != nil {
+			log.Fatalf("trip-service: %v", err)
+		}
+	}()
+
 	srv := &api.Server{
 		Store:             &natsx.Store{JS: js},
 		ActiveRides:       &kv.Reservations{KV: activeRidesKV},
 		DriverAssignments: &kv.Reservations{KV: driverAssignmentsKV},
 		Positions:         positionsKV,
+		Fleet:             fleet,
 		Signer:            signer,
 		Pricing:           &pricing.Client{BaseURL: pricingURL, HTTPClient: httpx.Client()},
 		Now:               time.Now,

@@ -2,7 +2,7 @@
 Realm "hail", imported at Keycloak startup (spec section 9).
 
 Built as a Helm data structure (not hand-written JSON text) and serialized
-with toPrettyJson, so comma/brace bookkeeping across 25 users and 4 clients
+with toPrettyJson, so comma/brace bookkeeping across every user and client
 can't silently produce invalid JSON.
 
 User ids are pinned (never Keycloak-auto-generated) so a later phase's
@@ -148,7 +148,8 @@ ConfigMap. */}}
 }}
 
 {{- $simRiders := list }}
-{{- range $i := until 20 }}
+{{- /* rider-simulator drives every one of these (riders.go defaultRiders). */}}
+{{- range $i := until 90 }}
 {{- $n := add $i 1 }}
 {{- $tier := "standard" }}
 {{- if eq (mod $n 3) 0 }}{{ $tier = "beta" }}{{ end }}

@@ -62,7 +62,7 @@ func TestPick_SkipsNonIdleAndStale(t *testing.T) {
 	now := time.Now()
 	ontrip := idleCandidate("ontrip", 37.7750, -122.4195, now)
 	ontrip.Position.Status = sim.StatusOntrip
-	stale := idleCandidate("stale", 37.7751, -122.4195, now.Add(-match.StaleAfter-time.Second))
+	stale := idleCandidate("stale", 37.7751, -122.4195, now.Add(-sim.StaleAfter-time.Second))
 	fresh := idleCandidate("fresh", 37.79, -122.43, now)
 
 	got, ok := match.Pick([]match.Candidate{ontrip, stale, fresh}, nil, nil, pickup, "v1", now)

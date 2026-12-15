@@ -14,11 +14,6 @@ import (
 	"github.com/day0ops/hail/pkg/sim"
 )
 
-// StaleAfter is how old a driver_positions entry can be before it's skipped
-// as stale: a driver-simulator that stopped writing (crash, pause) must not
-// keep looking like a live candidate forever.
-const StaleAfter = 30 * time.Second
-
 // shortlistSize is how many nearest candidates v2's Shortlist returns, for
 // the handler to rank by OSRM duration.
 const shortlistSize = 5
@@ -38,7 +33,7 @@ func eligible(candidates []Candidate, held, exclude map[string]bool, now time.Ti
 		if c.Position.Status != sim.StatusIdle {
 			continue
 		}
-		if now.Sub(c.Position.UpdatedAt) > StaleAfter {
+		if now.Sub(c.Position.UpdatedAt) > sim.StaleAfter {
 			continue
 		}
 		if held[c.DriverID] || exclude[c.DriverID] {
