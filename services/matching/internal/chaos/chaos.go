@@ -5,6 +5,7 @@
 package chaos
 
 import (
+	"math/rand/v2"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,9 @@ const (
 	ModeOff   = "off"
 	ModeFail  = "fail"
 	ModeStall = "stall"
+	// ModeMixed fails or stalls each request independently, 50/50: some
+	// calls fail fast and some hang, as a sick replica does.
+	ModeMixed = "mixed"
 )
 
 // stallDuration is how long Middleware sleeps in ModeStall before returning
@@ -29,9 +33,8 @@ type Switch struct {
 	mode atomic.Value // string
 }
 
-// Set changes the current mode. mode must be ModeOff, ModeFail or
-// ModeStall; an unrecognized mode is rejected by the admin handler before it
-// reaches Set.
+// Set changes the current mode. mode must be one of the Mode constants; an
+// unrecognized mode is rejected by the admin handler before it reaches Set.
 func (s *Switch) Set(mode string) {
 	s.mode.Store(mode)
 }
@@ -45,17 +48,24 @@ func (s *Switch) Mode() string {
 	return m
 }
 
-// Middleware wraps h so ModeFail returns 503 immediately and ModeStall
-// sleeps stallDuration (respecting the request's context) before returning
-// 503; ModeOff passes the request through unchanged. It wraps only /match,
-// never the health/readiness/metrics endpoints, so a stalled toggle doesn't
-// make the pod look unready.
+// Middleware wraps h so ModeFail returns 503 immediately, ModeStall sleeps
+// stallDuration (respecting the request's context) before returning 503,
+// and ModeMixed does one or the other at random per request; ModeOff
+// passes the request through unchanged. It wraps only /match, never the
+// health/readiness/metrics endpoints, so a stalled toggle doesn't make the
+// pod look unready.
 func (s *Switch) Middleware(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch s.Mode() {
+		mode := s.Mode()
+		if mode == ModeMixed {
+			mode = ModeFail
+			if rand.IntN(2) == 0 {
+				mode = ModeStall
+			}
+		}
+		switch mode {
 		case ModeFail:
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
 		case ModeStall:
 			select {
 			case <-time.After(stallDuration):
@@ -64,36 +74,38 @@ func (s *Switch) Middleware(h http.Handler) http.Handler {
 				// Client gave up (or the mesh's per-try timeout fired)
 				// before the stall finished; nothing left to write to.
 			}
-			return
 		default:
 			h.ServeHTTP(w, r)
 		}
 	})
 }
 
-// setRequest is the admin POST /chaos request body.
-type setRequest struct {
+// modeBody is the admin /chaos request and response body.
+type modeBody struct {
 	Mode string `json:"mode"`
 }
 
-// AdminHandler returns the admin server's POST /chaos handler, which sets
-// s's mode after validating it against ModeOff/ModeFail/ModeStall.
+// AdminHandler returns the admin server's handler: POST /chaos sets s's
+// mode after validating it, and GET /chaos reports it.
 func (s *Switch) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/chaos", httpx.AllowMethod(http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
-		var req setRequest
+	mux.HandleFunc("GET /chaos", func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, modeBody{Mode: s.Mode()})
+	})
+	mux.HandleFunc("POST /chaos", func(w http.ResponseWriter, r *http.Request) {
+		var req modeBody
 		if err := httpx.ReadJSON(r, &req); err != nil {
 			httpx.WriteBodyError(w, err)
 			return
 		}
 
 		switch req.Mode {
-		case ModeOff, ModeFail, ModeStall:
+		case ModeOff, ModeFail, ModeStall, ModeMixed:
 			s.Set(req.Mode)
 			w.WriteHeader(http.StatusOK)
 		default:
-			httpx.WriteError(w, http.StatusBadRequest, "invalid_mode", "mode must be off, fail or stall")
+			httpx.WriteError(w, http.StatusBadRequest, "invalid_mode", "mode must be off, fail, stall or mixed")
 		}
-	}))
+	})
 	return mux
 }
