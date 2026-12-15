@@ -1,7 +1,15 @@
 import { expect, type Page } from "@playwright/test";
-import { endGuestSession, fetchJoinCode, login, MARGIN_S, MATCH_S, ridePanel, SCREENSHOTS, settled, test, watchPage } from "./helpers";
+import { deleteGuest, fetchJoinCode, login, MARGIN_S, MATCH_S, ridePanel, SCREENSHOTS, settled, test, watchPage } from "./helpers";
 
 test.setTimeout((MATCH_S + 4 * MARGIN_S) * 1000);
+
+/** The stored guest's refresh token, kept in test memory only to delete the guest afterwards. */
+function storedRefreshToken(page: Page): Promise<string | undefined> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("hail.guest");
+    return raw ? (JSON.parse(raw) as { refreshToken?: string }).refreshToken : undefined;
+  });
+}
 
 /** The stored guest's identity, never its tokens. */
 function storedGuest(page: Page): Promise<{ id: string; name: string } | null> {
@@ -16,8 +24,8 @@ test("a guest joins from the code, books until a driver is assigned, cancels and
   test.skip(!isMobile, "the audience joins on phones");
   const seen = watchPage(page);
   const shot = (name: string) => page.screenshot({ path: `${SCREENSHOTS}${info.project.name}/join-${name}.png`, fullPage: true });
-  // Start and end with no guests, so runs never pile up towards the cap.
-  await endGuestSession();
+  // The guest deletes itself at the end, so runs never pile up towards the cap.
+  let refreshToken: string | undefined;
   try {
     const { code } = await fetchJoinCode();
     await page.addInitScript((t) => localStorage.setItem("hail.theme", t), theme);
@@ -28,6 +36,7 @@ test("a guest joins from the code, books until a driver is assigned, cancels and
 
     await start.click();
     await page.waitForURL((url) => url.pathname === "/ride");
+    refreshToken = await storedRefreshToken(page);
     const guest = await storedGuest(page);
     expect(guest, "guest stored after joining").not.toBeNull();
     await expect(page.getByRole("button", { name: "Account menu" })).toHaveText("G");
@@ -67,7 +76,9 @@ test("a guest joins from the code, books until a driver is assigned, cancels and
     expect(seen.errors, "console errors").toEqual([]);
     expect(seen.foreign, "requests to other origins").toEqual([]);
   } finally {
-    await endGuestSession();
+    // The app may have refreshed since joining; its latest token is preferred when the page can still answer.
+    const token = (await storedRefreshToken(page).catch(() => undefined)) ?? refreshToken;
+    if (token) await deleteGuest(token);
   }
 });
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Shared helpers for hack scripts (the app install and the spike): kind
-# provider detection, ko installation and cluster creation. Sourced, never
-# executed. Callers set BIN_DIR and REPO_ROOT where noted.
+# Shared helpers for hack scripts (the app install, the demo controls and
+# the spike): kind provider detection, ko installation, cluster creation and
+# ops-api calls. Sourced, never executed. Callers set BIN_DIR, REPO_ROOT and
+# CONTEXT where noted.
 
 CLUSTER_NAME="${CLUSTER_NAME:-hail}"
 
@@ -115,4 +116,34 @@ check_realm_claim() {
     echo "ERROR: tokens from the hail realm lack the '$claim' claim the gateway requires, so every signed-in request gets 403; the realm predates this chart. $fresh" >&2
     return 1
   fi
+}
+
+# ops_api_request METHOD PATH OUT
+# Sends METHOD PATH to ops-api through a short-lived port-forward of
+# svc/ops-api, which no route exposes without the ops role, writes the
+# response body to OUT and prints the HTTP status (000 when unreachable).
+# Needs CONTEXT.
+ops_api_request() {
+  local method="$1" path="$2" out="$3" pf_log pf_pid port="" status
+  pf_log="$(mktemp)"
+  # Port 0 lets kubectl pick a free local port, read back from its output.
+  kubectl --context "$CONTEXT" -n "${APP_NS:-rideshare}" port-forward svc/ops-api :80 >"$pf_log" 2>&1 &
+  pf_pid=$!
+  for _ in $(seq 1 100); do
+    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$pf_log" | head -n 1)"
+    [[ -n "$port" ]] && break
+    kill -0 "$pf_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [[ -z "$port" ]]; then
+    echo "ERROR: port-forward to svc/ops-api failed:" >&2
+    cat "$pf_log" >&2
+    status=000
+  else
+    status="$(curl -sS -o "$out" -w '%{http_code}' -X "$method" --max-time 90 "http://127.0.0.1:${port}${path}")" || status=000
+  fi
+  kill "$pf_pid" 2>/dev/null || true
+  wait "$pf_pid" 2>/dev/null || true
+  rm -f "$pf_log"
+  echo "$status"
 }

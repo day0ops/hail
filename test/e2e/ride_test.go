@@ -2,8 +2,10 @@
 
 // Package e2e drives the deployed ride loop through the public kgateway
 // ingress at http://localhost:8080 with real Keycloak tokens, against the kind
-// cluster created by `make up`. NATS is the only port-forward, used to read
-// internal state (KV buckets) the public API does not expose.
+// cluster created by `make up`. Scenarios, reset and end session go through
+// ops-api on the same ingress. Port-forwards reach only NATS, to read
+// internal state (KV buckets, RIDES) the public API does not expose, and
+// Keycloak itself.
 package e2e
 
 import (
@@ -289,6 +291,7 @@ func kubectl(t *testing.T, args ...string) string {
 // cluster is the deployed ride loop: the public gateway for rider traffic and
 // a NATS port-forward for internal state.
 type cluster struct {
+	js                jetstream.JetStream
 	activeRides       jetstream.KeyValue
 	driverAssignments jetstream.KeyValue
 	driverPositions   jetstream.KeyValue
@@ -310,19 +313,18 @@ func connect(t *testing.T) cluster {
 		t.Fatalf("connect nats: %v", err)
 	}
 	t.Cleanup(nc.Close)
-	js, err := jetstream.New(nc)
-	if err != nil {
+	if c.js, err = jetstream.New(nc); err != nil {
 		t.Fatalf("jetstream: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if c.activeRides, err = js.KeyValue(ctx, natsx.ActiveRidesBucket); err != nil {
+	if c.activeRides, err = c.js.KeyValue(ctx, natsx.ActiveRidesBucket); err != nil {
 		t.Fatalf("open %s: %v", natsx.ActiveRidesBucket, err)
 	}
-	if c.driverAssignments, err = js.KeyValue(ctx, natsx.DriverAssignmentsBucket); err != nil {
+	if c.driverAssignments, err = c.js.KeyValue(ctx, natsx.DriverAssignmentsBucket); err != nil {
 		t.Fatalf("open %s: %v", natsx.DriverAssignmentsBucket, err)
 	}
-	if c.driverPositions, err = js.KeyValue(ctx, natsx.DriverPositionsBucket); err != nil {
+	if c.driverPositions, err = c.js.KeyValue(ctx, natsx.DriverPositionsBucket); err != nil {
 		t.Fatalf("open %s: %v", natsx.DriverPositionsBucket, err)
 	}
 	return c

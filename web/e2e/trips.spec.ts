@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import { HISTORY_PAGE_SIZE } from "../src/api/history";
 import {
+  ensureCompletedRide,
   ensureSecondHistoryPage,
   historyFirstPage,
   login,
@@ -11,7 +12,7 @@ import {
   watchPage,
 } from "./helpers";
 
-// Topping up history takes seconds unless it waits out a leftover ride, which extends the timeout itself.
+// Topping up history takes seconds; waiting out a leftover ride or driving a ride to completion extends the timeout.
 test.setTimeout(2 * MARGIN_S * 1000);
 
 test("lists past rides, loads more on scroll and shows a ride in full", async ({ page, rider, theme }, info) => {
@@ -19,6 +20,8 @@ test("lists past rides, loads more on scroll and shows a ride in full", async ({
   const shot = (name: string) => page.screenshot({ path: `${SCREENSHOTS}${info.project.name}/trips-${name}.png`, fullPage: true });
 
   await ensureSecondHistoryPage(rider, HISTORY_PAGE_SIZE);
+  // After the top-up, so the new ride leads the first page.
+  await ensureCompletedRide(rider, HISTORY_PAGE_SIZE);
   const first = await historyFirstPage(rider, HISTORY_PAGE_SIZE);
   const ride = first.rides.find((r) => r.status === "completed" && r.paymentStatus === "paid" && r.driver);
   if (!ride?.driver) throw new Error(`no completed, paid ride on ${rider}'s first history page`);

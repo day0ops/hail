@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
@@ -372,42 +371,85 @@ export async function ensureSecondHistoryPage(username: string, pageSize: number
   }
 }
 
+/** Polls username's current trip until it is tripId in one of states, for at most timeoutS seconds. */
+async function waitTripState(token: string, tripId: string, states: string[], timeoutS: number): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const { trip } = await riderView(token);
+        return trip?.id === tripId ? trip.state : `no trip ${tripId}`;
+      },
+      { message: `trip ${tripId} in ${states.join(" or ")}`, timeout: timeoutS * 1000, intervals: [1000] },
+    )
+    .toMatch(new RegExp(`^(${states.join("|")})$`));
+}
+
+/**
+ * Makes sure username's first history page holds a completed, paid ride with a driver, as the trips page needs,
+ * without relying on another spec having run first: books one through the API and follows it to completion,
+ * extending the test's timeout by each wait as its bound becomes known.
+ */
+export async function ensureCompletedRide(username: string, pageSize: number): Promise<void> {
+  const paid = (r: HistoryRow) => r.status === "completed" && r.paymentStatus === "paid" && !!r.driver;
+  if ((await historyFirstPage(username, pageSize)).rides.some(paid)) return;
+  await ensureRiderIdle(username);
+  const token = await apiToken(username);
+  const legs = await LegSpeeds.watch(username);
+  const tripId = randomUUID();
+  let completed = false;
+  try {
+    const quote = await apiJSON<{ quoteToken: string }>(token, "POST", "/api/trips/quotes", {
+      pickup: { lat: 37.7599, lng: -122.4148, label: "Mission" },
+      dropoff: { lat: 37.743, lng: -122.415, label: "Bernal Heights" },
+    });
+    await apiJSON(token, "POST", "/api/trips/rides", { tripId, quoteToken: quote.quoteToken });
+    extendTimeout(MATCH_S);
+    await waitTripState(token, tripId, ["DriverAssigned", "DriverArrived", "InProgress", "Completed"], MATCH_S);
+    const pickupS = legSeconds(MAX_ROAD_METERS, await legs.speed("pickup"), "pickup") + MARGIN_S;
+    extendTimeout(pickupS);
+    await waitTripState(token, tripId, ["InProgress", "Completed"], pickupS);
+    const tripS = legSeconds(MAX_TRIP_METERS, await legs.speed("trip"), "trip") + MARGIN_S;
+    extendTimeout(tripS);
+    await waitTripState(token, tripId, ["Completed"], tripS);
+    completed = true;
+  } finally {
+    legs.close();
+    // A trip left behind would hold the rider until ensureRiderIdle waits it out in a later spec.
+    if (!completed) {
+      await fetch(`${PUBLIC_URL}/api/trips/rides/${encodeURIComponent(tripId)}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
+  }
+  extendTimeout(MARGIN_S);
+  await expect
+    .poll(async () => (await historyFirstPage(username, pageSize)).rides.some((r) => r.tripId === tripId && paid(r)), {
+      message: `paid history row for ${tripId}`,
+      timeout: MARGIN_S * 1000,
+    })
+    .toBe(true);
+}
+
 /** The presenter's join code state from GET /api/join/code, as ops. */
 export async function fetchJoinCode(): Promise<{ code: string; joinUrl: string; guests: number; cap: number }> {
   return apiJSON(await apiToken("ops"), "GET", "/api/join/code");
 }
 
 /**
- * Deletes every guest and its history through join's admin DELETE /guests.
- * No route exposes that port, so this port-forwards to it like the Go suite.
+ * Deletes a guest and its history through join's public self-delete, which also works under the lock-down. The
+ * refresh token buys a fresh access token first, so an expired one does not matter; a guest whose session has
+ * already ended counts as deleted.
  */
-export async function endGuestSession(): Promise<void> {
-  const context = process.env.KUBE_CONTEXT ?? "kind-hail";
-  const pf = spawn("kubectl", ["--context", context, "-n", "rideshare", "port-forward", "svc/join", ":9090"], {
-    stdio: ["ignore", "pipe", "pipe"],
+export async function deleteGuest(refreshToken: string): Promise<void> {
+  const refreshed = await fetch(`${PUBLIC_URL}/api/join/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refreshToken }),
   });
-  try {
-    const port = await new Promise<string>((resolve, reject) => {
-      let out = "";
-      let err = "";
-      const timer = setTimeout(() => reject(new Error(`port-forward to join not ready: ${err}`)), 20_000);
-      pf.stdout.on("data", (chunk: Buffer) => {
-        out += chunk.toString();
-        const m = /Forwarding from 127\.0\.0\.1:(\d+)/.exec(out);
-        if (m) {
-          clearTimeout(timer);
-          resolve(m[1]!);
-        }
-      });
-      pf.stderr.on("data", (chunk: Buffer) => (err += chunk.toString()));
-      pf.on("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`port-forward to join exited ${code}: ${err}`));
-      });
-    });
-    const res = await fetch(`http://127.0.0.1:${port}/guests`, { method: "DELETE" });
-    if (!res.ok) throw new Error(`DELETE /guests: HTTP ${res.status}`);
-  } finally {
-    pf.kill();
-  }
+  if (refreshed.status === 401) return;
+  if (!refreshed.ok) throw new Error(`guest refresh: HTTP ${refreshed.status}`);
+  const { accessToken } = (await refreshed.json()) as { accessToken: string };
+  const res = await fetch(`${PUBLIC_URL}/api/join/me`, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
+  if (res.status !== 204) throw new Error(`DELETE /api/join/me: HTTP ${res.status}`);
 }

@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down reset e2e e2e-ui spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down reset e2e e2e-ui e2e-lockdown spike-up spike-down spike-images spike-workloads spike-check
 
 # Installs the web dependencies when node_modules is missing or older than
 # the lockfile. The stamp is written after a successful npm ci.
@@ -108,12 +108,11 @@ e2e:
 
 # Needs `make up`; drives the browser with Playwright on desktop and phone
 # viewports in both themes: booking a ride to completion, trip history, and
-# guest join (which port-forwards join's admin port with kubectl to delete
-# the guests it creates). Not part of `make e2e`, and never run alongside it:
-# both book rides as the same demo riders, and one rider can hold only one
-# active ride. Chromium is installed on first use; screenshots land in
-# web/e2e/screenshots/. HAIL_FIXTURE_PASSWORD defaults to the release's
-# keycloak.testPasswords.fixture.
+# guest join (the guest it creates deletes itself). Not part of `make e2e`,
+# and never run alongside it: both book rides as the same demo riders, and
+# one rider can hold only one active ride. Chromium is installed on first
+# use; screenshots land in web/e2e/screenshots/. HAIL_FIXTURE_PASSWORD
+# defaults to the release's keycloak.testPasswords.fixture.
 PUBLIC_URL ?= http://localhost:8080
 
 e2e-ui: web-deps
@@ -124,6 +123,12 @@ e2e-ui: web-deps
 		export HAIL_FIXTURE_PASSWORD; \
 	fi; \
 	cd web && PUBLIC_URL="$(PUBLIC_URL)" npx playwright test -c e2e/playwright.config.ts
+
+# Needs `make up`; runs `make e2e`, then `make e2e-ui`, with zero-trust at
+# step 2 (the lock-down) and reverts it on exit. The Go suite skips the
+# tests that change scenario state (HAIL_LOCKDOWN=1).
+e2e-lockdown:
+	hack/e2e-lockdown.sh
 
 spike-up:
 	hack/spike/up.sh
