@@ -1,3 +1,4 @@
+import { PeekEnd } from "../components/BottomSheet";
 import { useEffect, useState } from "react";
 import { formatFare } from "./format";
 import { Stops } from "./Stops";
@@ -36,6 +37,7 @@ export function MatchingPanel({ trip, onCancel }: MatchingPanelProps) {
       <div className="scan" aria-hidden="true">
         <span className="scan__bar" />
       </div>
+      <PeekEnd />
       <Stops pickup={trip.pickup} dropoff={trip.dropoff} />
       <TripActions onCancel={onCancel} />
     </div>
@@ -55,6 +57,7 @@ export function NoDriverPanel({ trip, onRetry, onChangeRoute }: NoDriverPanelPro
       <p className="label">No driver found</p>
       <h1 className="headline">No drivers available</h1>
       <p className="subtle">Every nearby driver is busy right now. You haven't been charged.</p>
+      <PeekEnd />
       <Stops pickup={trip.pickup} dropoff={trip.dropoff} />
       <div className="actions">
         <button type="button" className="btn btn--ghost" onClick={onChangeRoute}>

@@ -1,3 +1,4 @@
+import { PeekEnd } from "../components/BottomSheet";
 import { useId, useState } from "react";
 import { formatCountdown } from "./countdown";
 import { firstName, formatFare } from "./format";
@@ -67,6 +68,7 @@ export function CompletedPanel({ trip, onBookAgain }: { trip: TripView; onBookAg
           </dd>
         </div>
       </dl>
+      <PeekEnd />
       {trip.driver && <Rating name={firstName(trip.driver.name)} />}
       <div className="actions">
         <button type="button" className="btn btn--primary btn--block" onClick={onBookAgain}>
@@ -84,6 +86,7 @@ export function CancelledPanel({ onBook }: { onBook: () => void }) {
       <p className="label">Ride cancelled</p>
       <h1 className="headline">Your ride was cancelled</h1>
       <p className="subtle">You haven't been charged for this ride.</p>
+      <PeekEnd />
       <div className="actions">
         <button type="button" className="btn btn--primary btn--block" onClick={onBook} autoFocus>
           Book a ride

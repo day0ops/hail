@@ -1,3 +1,4 @@
+import { PeekEnd } from "../components/BottomSheet";
 import { DriverCard } from "./DriverCard";
 import { Stops } from "./Stops";
 import { TripActions } from "./TripActions";
@@ -18,6 +19,7 @@ export function ArrivedPanel({ trip, onCancel }: ArrivedPanelProps) {
       <p className="subtle">
         {driver ? `Look for the ${driver.color.toLowerCase()} ${driver.car}, plate ${driver.plate}.` : "Head to your pickup point."}
       </p>
+      <PeekEnd />
       <Stops pickup={trip.pickup} dropoff={trip.dropoff} pickupMeta="Pickup · Now" />
       {driver && <DriverCard driver={driver} />}
       <TripActions onCancel={onCancel} />

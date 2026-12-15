@@ -1,3 +1,4 @@
+import { PeekEnd } from "../components/BottomSheet";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "../api/client";
 import { formatCountdown, formatDistance, simulatedLegSeconds } from "./countdown";
@@ -201,6 +202,7 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
           <span className="skeleton__line" />
         </div>
       )}
+      <PeekEnd />
 
       <Stops pickup={pickup} dropoff={dropoff} />
 

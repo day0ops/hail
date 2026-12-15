@@ -1,3 +1,4 @@
+import { PeekEnd } from "../components/BottomSheet";
 import { formatCountdown, formatDistance, type LegProgress } from "./countdown";
 import { DriverCard } from "./DriverCard";
 import { firstName } from "./format";
@@ -27,6 +28,7 @@ export function ArrivingPanel({ trip, leg, onCancel }: ArrivingPanelProps) {
         {leg.meters === undefined ? `${name} is heading to you` : `${name} is ${formatDistance(leg.meters)} away`}
       </p>
       <Progress fraction={leg.fraction} label="Driver progress to pickup" />
+      <PeekEnd />
       <Stops pickup={trip.pickup} dropoff={trip.dropoff} pickupMeta={eta ? `Pickup · ${eta}` : "Pickup"} />
       {driver && <DriverCard driver={driver} />}
       <TripActions onCancel={onCancel} />

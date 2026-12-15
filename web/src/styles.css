@@ -53,6 +53,8 @@ button {
   position: relative;
   flex: 1;
   min-height: 0;
+  /* clip, not hidden: focusing sheet content below the fold must never scroll the map area. */
+  overflow: clip;
   background: var(--map-bg);
 }
 
@@ -352,13 +354,95 @@ a.nav__link:hover {
     padding: 7px 9px;
   }
 
-  .panel {
-    top: auto;
-    bottom: max(14px, env(safe-area-inset-bottom));
-    left: 14px;
-    width: calc(100% - 28px);
-    padding: 18px;
-  }
+}
+
+/* Phone bottom sheet (below 768 px). BottomSheet writes the transform; height is the full snap. */
+
+.sheet {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  background: var(--surface);
+  backdrop-filter: blur(var(--blur));
+  padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: var(--shadow-sheet);
+  touch-action: none;
+  transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+
+:root[data-theme="soft"] .sheet {
+  border-color: transparent;
+}
+
+.sheet[data-dragging] {
+  transition: none;
+}
+
+.sheet__grabber {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 100%;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  background: transparent;
+  cursor: grab;
+}
+
+/* 44 px hit area without pushing the content down. */
+.sheet__grabber::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -20px;
+}
+
+.sheet[data-dragging] .sheet__grabber {
+  cursor: grabbing;
+}
+
+/* Ring the handle, not the full-width hit area. */
+.sheet__grabber:focus-visible {
+  outline: none;
+}
+
+.sheet__grabber:focus-visible .sheet__handle {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.sheet__handle {
+  width: 38px;
+  height: 5px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--sheet-handle);
+}
+
+.sheet__content {
+  flex: 1;
+  min-height: 0;
+}
+
+.sheet[data-scroll] .sheet__content {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.sheet__inner {
+  position: relative;
+  padding: 4px max(18px, env(safe-area-inset-right)) 18px max(18px, env(safe-area-inset-left));
 }
 
 /* Map (always the light Soft style, in both app themes) */
@@ -1010,8 +1094,14 @@ a.nav__link:hover {
   white-space: nowrap;
 }
 
+.driver__first {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .driver__rating {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 3px;
   color: var(--text-muted);
@@ -1142,13 +1232,9 @@ a.nav__link:hover {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  color: var(--border-strong);
+  color: var(--star-empty);
   cursor: pointer;
   transition: color 0.15s var(--ease-out), transform 0.15s var(--ease-out);
-}
-
-:root[data-theme="soft"] .rating__star {
-  color: #ddd5c8;
 }
 
 .rating__star svg {
@@ -1159,8 +1245,7 @@ a.nav__link:hover {
   transform: scale(1.08);
 }
 
-.rating__star--on,
-:root[data-theme="soft"] .rating__star--on {
+.rating__star--on {
   color: var(--accent);
 }
 
@@ -1318,8 +1403,8 @@ a.nav__link:hover {
   }
 }
 
-@media (max-width: 520px) {
-  /* The panel docks to the bottom, so suggestions open upward over the map. */
+@media (max-width: 767px) {
+  /* The bottom sheet sits below the fields, so suggestions open upward over the map. */
   .search__list {
     top: auto;
     bottom: calc(100% + 6px);
@@ -1375,5 +1460,10 @@ a.nav__link:hover {
   .btn:active:not(:disabled),
   .rating__star:hover {
     transform: none;
+  }
+
+  .sheet {
+    transition-duration: 0.15s;
+    transition-timing-function: ease-out;
   }
 }

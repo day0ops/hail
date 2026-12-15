@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down e2e spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down e2e e2e-ui spike-up spike-down spike-images spike-workloads spike-check
 
 # Installs the web dependencies when node_modules is missing or older than
 # the lockfile. The stamp is written after a successful npm ci.
@@ -98,6 +98,17 @@ down:
 # t.Cleanup) rather than go test's own timeout killing the process first.
 e2e:
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 90m
+
+# Needs `make up`; books a ride in the browser through to completion with
+# Playwright, on desktop and phone viewports in both themes. Not part of
+# `make e2e`, and never run alongside it: both book rides as the same demo
+# riders, and one rider can hold only one active ride. Chromium is installed
+# on first use; screenshots land in web/e2e/screenshots/.
+PUBLIC_URL ?= http://localhost:8080
+
+e2e-ui: web-deps
+	cd web && npx playwright install chromium
+	cd web && PUBLIC_URL="$(PUBLIC_URL)" npx playwright test -c e2e/playwright.config.ts
 
 spike-up:
 	hack/spike/up.sh

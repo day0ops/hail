@@ -1,6 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { KeepInView } from "./KeepInView";
 import { MapView, useMap } from "./MapView";
 
 type MapState = { removed: boolean; load?: () => void; instance?: unknown };
@@ -10,6 +11,9 @@ vi.mock("maplibre-gl/dist/maplibre-gl-worker.mjs?url", () => ({ default: "/worke
 vi.mock("maplibre-gl/dist/maplibre-gl.css", () => ({}));
 vi.mock("maplibre-gl", () => ({
   setWorkerUrl: vi.fn(),
+  LngLatBounds: class {
+    extend = vi.fn();
+  },
   Map: class {
     state: MapState = { removed: false };
     touchZoomRotate = { disableRotation: vi.fn() };
@@ -23,7 +27,13 @@ vi.mock("maplibre-gl", () => ({
       this.state.load = cb;
     };
     easeTo = vi.fn();
+    fitBounds = vi.fn();
     resize = vi.fn();
+    isMoving = () => false;
+    // A 400 x 800 phone map; every point projects near its bottom edge.
+    getContainer = () => ({ clientWidth: 400, clientHeight: 800 });
+    getPadding = () => ({ top: 64, right: 64, bottom: 64, left: 64 });
+    project = () => ({ x: 200, y: 790 });
     remove = () => {
       this.state.removed = true;
     };
@@ -75,5 +85,29 @@ describe("MapView load guard", () => {
 
     unmount();
     expect(() => act(() => maps.forEach((m) => m.load!()))).not.toThrow();
+  });
+});
+
+describe("KeepInView", () => {
+  it("stays quiet while the overlays leave no room to fit, then reports a car out of view", () => {
+    maps.length = 0;
+    const onLeave = vi.fn();
+    const fit = { key: "trip", points: [{ lng: -122.4, lat: 37.79 }] };
+    const view = (bottom: number, lat: number) => (
+      <MapView padding={{ bottom }} fit={fit}>
+        <KeepInView position={{ lng: -122.4, lat }} onLeave={onLeave} />
+      </MapView>
+    );
+    const { rerender, unmount } = render(view(700, 37.79));
+    const map = maps[0]!;
+    act(() => map.load!());
+    rerender(view(700, 37.791));
+    expect(onLeave).not.toHaveBeenCalled();
+
+    rerender(view(200, 37.791));
+    expect((map.instance as { fitBounds: ReturnType<typeof vi.fn> }).fitBounds).toHaveBeenCalled();
+    rerender(view(200, 37.792));
+    expect(onLeave).toHaveBeenCalled();
+    unmount();
   });
 });

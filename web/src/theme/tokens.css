@@ -50,6 +50,8 @@
   --radius-chip: 10px;
   --shadow-panel: 0 18px 44px rgba(11, 15, 20, 0.32), 0 2px 8px rgba(11, 15, 20, 0.2);
   --shadow-menu: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --shadow-sheet: 0 -10px 34px rgba(11, 15, 20, 0.3), 0 -1px 6px rgba(11, 15, 20, 0.18);
+  --sheet-handle: rgba(255, 255, 255, 0.24);
 
   --nav-bg: rgba(11, 15, 20, 0.9);
   --nav-border: rgba(255, 255, 255, 0.07);
@@ -77,6 +79,8 @@
   --pending: #f5c451;
   --pin-ring: #14171c;
   --rail: rgba(255, 255, 255, 0.2);
+  /* Unselected rating star: at least 3:1 against the panel (WCAG 1.4.11). */
+  --star-empty: rgba(255, 255, 255, 0.4);
 }
 
 :root[data-theme="soft"] {
@@ -106,6 +110,8 @@
   --radius-chip: 12px;
   --shadow-panel: 0 14px 40px rgba(60, 40, 10, 0.14);
   --shadow-menu: 0 14px 40px rgba(60, 40, 10, 0.18);
+  --shadow-sheet: 0 -10px 34px rgba(60, 40, 10, 0.14);
+  --sheet-handle: #d8d0c3;
 
   --nav-bg: var(--bg);
   --nav-border: transparent;
@@ -133,4 +139,6 @@
   --pending: #a66a00;
   --pin-ring: #ffffff;
   --rail: #d8d0c3;
+  /* Unselected rating star: at least 3:1 against the panel (WCAG 1.4.11). */
+  --star-empty: #968a77;
 }

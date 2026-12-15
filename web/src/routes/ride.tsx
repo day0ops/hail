@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, apiFetch } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { RequireAuth } from "../auth/RequireAuth";
+import { BottomSheet, PeekEnd, type Snap } from "../components/BottomSheet";
+import { useMediaQuery } from "../components/useMediaQuery";
 import { CarMarker } from "../map/CarMarker";
 import type { LngLat } from "../map/interpolate";
 import { KeepInView } from "../map/KeepInView";
@@ -33,8 +35,27 @@ export const Route = createFileRoute("/ride")({
 /** Default pickup: a central, well-known spot, since the app never asks for geolocation. */
 const UNION_SQUARE: Place = { lat: 37.78794, lng: -122.407549, label: "Union Square" };
 
-// Matches the phone breakpoint in styles.css, where the panel docks to the bottom.
-const PHONE_QUERY = "(max-width: 520px)";
+// Matches the bottom sheet breakpoint in styles.css.
+const PHONE_QUERY = "(max-width: 767px)";
+
+type SheetStage = Stage | "loading";
+
+/**
+ * Where the phone sheet rests when a stage begins. Planning and the finished
+ * ride need their actions; the live ride keeps the map in view with a compact summary.
+ */
+const DEFAULT_SNAP: Record<SheetStage, Snap> = {
+  loading: "half",
+  plan: "half",
+  quote: "half",
+  matching: "half",
+  noDriver: "half",
+  arriving: "peek",
+  arrived: "peek",
+  inTrip: "peek",
+  completed: "half",
+  cancelled: "half",
+};
 
 type Pick = { status: "idle" } | { status: "loading" } | { status: "error"; message: string };
 
@@ -54,30 +75,18 @@ function pickError(err: unknown): string {
   return "We couldn't look up that spot. Try again.";
 }
 
-/** Space the floating panel covers: its right edge on desktop, its top edge from the bottom on phones. */
-function usePanelInsets(panel: HTMLElement | null): { bottom: number; left: number } {
-  const [insets, setInsets] = useState({ bottom: 0, left: 0 });
+/** Right edge of the floating desktop panel, which the map keeps clear of. */
+function usePanelLeft(panel: HTMLElement | null): number {
+  const [left, setLeft] = useState(0);
   useEffect(() => {
-    const parent = panel?.offsetParent as HTMLElement | null;
-    if (!panel || !parent) return;
-    const phone = window.matchMedia(PHONE_QUERY);
-    const measure = () => {
-      const next = phone.matches
-        ? { bottom: Math.round(parent.clientHeight - panel.offsetTop), left: 0 }
-        : { bottom: 0, left: Math.round(panel.offsetLeft + panel.offsetWidth) };
-      setInsets((cur) => (cur.bottom === next.bottom && cur.left === next.left ? cur : next));
-    };
+    if (!panel) return;
+    const measure = () => setLeft(Math.round(panel.offsetLeft + panel.offsetWidth));
     const ro = new ResizeObserver(measure);
     ro.observe(panel);
-    ro.observe(parent);
-    phone.addEventListener("change", measure);
     measure();
-    return () => {
-      ro.disconnect();
-      phone.removeEventListener("change", measure);
-    };
+    return () => ro.disconnect();
   }, [panel]);
-  return insets;
+  return left;
 }
 
 function routePoints(route: RouteState, fallback: (Place | null | undefined)[]): LngLat[] {
@@ -99,8 +108,11 @@ function Ride() {
   const [pick, setPick] = useState<Pick>({ status: "idle" });
   const [followEpoch, setFollowEpoch] = useState(0);
   const [approachFrom, setApproachFrom] = useState<{ tripId: string; at: LngLat } | null>(null);
+  const phone = useMediaQuery(PHONE_QUERY);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
-  const insets = usePanelInsets(panel);
+  const panelLeft = usePanelLeft(phone ? null : panel);
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const insets = phone ? { bottom: sheetHeight, left: 0 } : { bottom: 0, left: panelLeft };
   const queryClient = useQueryClient();
 
   const trip = view?.trip ?? null;
@@ -232,6 +244,10 @@ function Ride() {
 
   // Until a snapshot arrives the rider may have a live trip, so never offer Plan.
   const loading = view === null && status !== "live";
+  const sheetStage: SheetStage = loading ? "loading" : stage;
+  const [sheet, setSheet] = useState<{ stage: SheetStage; snap: Snap }>({ stage: sheetStage, snap: DEFAULT_SNAP[sheetStage] });
+  if (sheet.stage !== sheetStage) setSheet({ stage: sheetStage, snap: DEFAULT_SNAP[sheetStage] });
+  const setSnap = useCallback((snap: Snap) => setSheet((cur) => ({ ...cur, snap })), []);
   let body: ReactNode;
   if (loading) {
     body = status === "unavailable" ? <StreamUnavailable /> : <PanelSkeleton />;
@@ -317,11 +333,19 @@ function Ride() {
           {renewing ? "Renewing your session" : "Reconnecting to live updates"}
         </div>
       )}
-      <section className="panel" aria-label="Ride" ref={setPanel}>
-        <div className="panel__body" key={loading ? "loading" : stage}>
-          {body}
-        </div>
-      </section>
+      {phone ? (
+        <BottomSheet label="Ride" snap={sheet.snap} onSnapChange={setSnap} onHeightChange={setSheetHeight}>
+          <div className="panel__body" key={sheetStage}>
+            {body}
+          </div>
+        </BottomSheet>
+      ) : (
+        <section className="panel" aria-label="Ride" ref={setPanel}>
+          <div className="panel__body" key={sheetStage}>
+            {body}
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -353,6 +377,7 @@ function StreamUnavailable() {
       <p className="label">Live updates</p>
       <h1 className="headline">Live updates are unavailable</h1>
       <p className="subtle">We'll keep trying to reconnect. This page updates on its own once we're back.</p>
+      <PeekEnd />
     </div>
   );
 }

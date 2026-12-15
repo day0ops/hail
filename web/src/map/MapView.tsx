@@ -1,7 +1,17 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { LngLatBounds, Map as MapLibreMap, setWorkerUrl, type LngLat, type PaddingOptions } from "maplibre-gl";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import type { LngLat as Point } from "./interpolate";
 import { buildSoftStyle } from "./style";
 
@@ -18,6 +28,16 @@ export function useMap(): MapLibreMap | null {
   return useContext(MapContext);
 }
 
+const FitSuspendedContext = createContext<() => boolean>(() => false);
+
+/**
+ * Returns a getter that is true while the overlays leave too little map to
+ * frame anything (a phone sheet at full), so fits are skipped until they shrink.
+ */
+export function useFitSuspended(): () => boolean {
+  return useContext(FitSuspendedContext);
+}
+
 /** Points the camera should frame; it moves again whenever key changes. */
 export interface MapFit {
   key: string;
@@ -28,8 +48,14 @@ export interface MapFit {
 /** Room between framed points and the map edges or overlays; fits a pin chip above or beside its pin. */
 const FIT_MARGIN = 64;
 
-function cameraPadding(bottom: number, left: number): PaddingOptions {
+function cameraPadding(bottom: number, left: number): Required<PaddingOptions> {
   return { top: FIT_MARGIN, right: FIT_MARGIN, bottom: bottom + FIT_MARGIN, left: left + FIT_MARGIN };
+}
+
+/** False when the insets leave too little canvas to frame anything, such as a phone sheet at full. */
+function roomToFit(map: MapLibreMap, pad: Required<PaddingOptions>): boolean {
+  const { clientWidth: w, clientHeight: h } = map.getContainer();
+  return pad.left + pad.right < w && pad.top + pad.bottom < h;
 }
 
 function prefersReducedMotion(): boolean {
@@ -56,6 +82,17 @@ export function MapView({ padding, fit, onMapClick, children }: MapViewProps) {
   const clickRef = useRef(onMapClick);
   const initialPadding = useRef(cameraPadding(padding?.bottom ?? 0, padding?.left ?? 0));
   const fitRef = useRef(fit);
+  const bottom = padding?.bottom ?? 0;
+  const left = padding?.left ?? 0;
+  const insets = useRef({ bottom, left });
+  // A layout effect, so children's effects in the same commit already see the new insets.
+  useLayoutEffect(() => {
+    insets.current = { bottom, left };
+  }, [bottom, left]);
+  const isFitSuspended = useCallback(
+    () => !!map && !roomToFit(map, cameraPadding(insets.current.bottom, insets.current.left)),
+    [map],
+  );
 
   useEffect(() => {
     clickRef.current = onMapClick;
@@ -90,8 +127,6 @@ export function MapView({ padding, fit, onMapClick, children }: MapViewProps) {
     };
   }, []);
 
-  const bottom = padding?.bottom ?? 0;
-  const left = padding?.left ?? 0;
   const fitKey = fit?.key;
   useEffect(() => {
     if (!map) return;
@@ -105,9 +140,9 @@ export function MapView({ padding, fit, onMapClick, children }: MapViewProps) {
       map.easeTo({ padding: pad, duration: prefersReducedMotion() ? 0 : 250 });
       return;
     }
-    // Mid-resize the overlay insets can briefly exceed the canvas; skip until they settle.
-    const { clientWidth: w, clientHeight: h } = map.getContainer();
-    if (pad.left! + pad.right! >= w || pad.top! + pad.bottom! >= h) return;
+    // A full phone sheet, or insets briefly exceeding the canvas mid-resize,
+    // leave no room to frame; skip until they shrink, which re-runs this.
+    if (!roomToFit(map, pad)) return;
     const bounds = new LngLatBounds();
     for (const p of points) bounds.extend([p.lng, p.lat]);
     // absolutePadding moves padding and camera in one animation, so a panel
@@ -123,23 +158,25 @@ export function MapView({ padding, fit, onMapClick, children }: MapViewProps) {
 
   return (
     <MapContext.Provider value={map}>
-      <div className="map" style={{ "--map-pad-bottom": `${bottom}px` } as CSSProperties}>
-        <div ref={attach} className="map__canvas" />
-        <p className="map__attribution">
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-            © OpenStreetMap
-          </a>{" "}
-          contributors,{" "}
-          <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">
-            © OpenMapTiles
-          </a>
-          ,{" "}
-          <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
-            OpenFreeMap
-          </a>
-        </p>
-        {children}
-      </div>
+      <FitSuspendedContext.Provider value={isFitSuspended}>
+        <div className="map" style={{ "--map-pad-bottom": `${bottom}px` } as CSSProperties}>
+          <div ref={attach} className="map__canvas" />
+          <p className="map__attribution">
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+              © OpenStreetMap
+            </a>{" "}
+            contributors,{" "}
+            <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">
+              © OpenMapTiles
+            </a>
+            ,{" "}
+            <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
+              OpenFreeMap
+            </a>
+          </p>
+          {children}
+        </div>
+      </FitSuspendedContext.Provider>
     </MapContext.Provider>
   );
 }

@@ -1,3 +1,4 @@
+import { PeekEnd } from "../components/BottomSheet";
 import { formatCountdown, formatDistance, type LegProgress } from "./countdown";
 import { DriverCard } from "./DriverCard";
 import { Progress } from "./Progress";
@@ -19,6 +20,7 @@ export function InTripPanel({ trip, leg }: { trip: TripView; leg: LegProgress })
         {leg.meters !== undefined && ` · ${formatDistance(leg.meters)} left`}
       </p>
       <Progress fraction={leg.fraction} label="Trip progress" />
+      <PeekEnd />
       <Stops pickup={trip.pickup} dropoff={trip.dropoff} pickupMeta="Picked up" dropoffMeta={eta ? `Drop-off · ${eta}` : "Drop-off"} />
       {trip.driver && <DriverCard driver={trip.driver} />}
       <TripActions />

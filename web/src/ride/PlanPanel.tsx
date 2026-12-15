@@ -1,3 +1,4 @@
+import { PeekEnd } from "../components/BottomSheet";
 import type { LngLat } from "../map/interpolate";
 import { formatCountdown, formatDistance, simulatedLegSeconds } from "./countdown";
 import { PlaceSearch } from "./PlaceSearch";
@@ -35,6 +36,7 @@ export function PlanPanel({ pickup, dropoff, onChange, onSwap, target, onTarget,
     <div className="stage">
       <p className="label">Plan your ride</p>
       <h1 className="headline">Where to?</h1>
+      <PeekEnd />
 
       <div className="plan">
         <div className="plan__fields">
