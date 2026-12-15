@@ -129,7 +129,7 @@ defaultResources:
   limits:
     memory: 256Mi
 
-# Per workload: ns is app, infra or external; app and version label the
+# Per workload: ns is app, infra, external or rogue; app and version label the
 # pods; alias adds a second Service of that name; strategy sets the Deployment
 # update strategy type; env values are templates; secretEnv maps an env var
 # to the Secret holding it under the same key; tlsSecret (a kubernetes.io/tls
@@ -313,6 +313,13 @@ services:
     ns: external
     replicas: 1
     tlsSecret: stub-tls
+  # The attacker workload ops-api's rogue-probe action drives; no route.
+  rogue:
+    ns: rogue
+    replicas: 1
+    env:
+      APP_NAMESPACE: "{{ .Release.Namespace }}"
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
 
 history:
   # IANA zone the seeded demo rides are scheduled in, so their hours look

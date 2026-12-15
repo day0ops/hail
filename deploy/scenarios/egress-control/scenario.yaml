@@ -1,0 +1,12 @@
+title: Egress control
+evidence: egress
+steps:
+  - label: Exfiltrate (open)
+    action: rogue-probe
+    probes: [exfil]
+  - label: Lock egress
+    apply: [lock.yaml]
+    verify: [exfil]
+  - label: Exfiltrate again
+    action: rogue-probe
+    probes: [exfil]

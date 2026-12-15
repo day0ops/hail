@@ -1,7 +1,8 @@
-{{/* Namespace for a ns key of app, infra or external. */}}
+{{/* Namespace for a ns key of app, infra, external or rogue. */}}
 {{- define "hail.namespace" -}}
 {{- if eq .ns "infra" -}}{{ .root.Values.namespaces.infra }}
 {{- else if eq .ns "external" -}}{{ .root.Values.namespaces.external }}
+{{- else if eq .ns "rogue" -}}{{ .root.Values.namespaces.rogue }}
 {{- else -}}{{ .root.Release.Namespace }}
 {{- end -}}
 {{- end -}}

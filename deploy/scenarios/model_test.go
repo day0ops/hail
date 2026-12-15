@@ -42,6 +42,13 @@ func TestLoadValid(t *testing.T) {
 	if got := canary.Steps[1].Probes; len(got) != 2 || got[0] != "history-forge" {
 		t.Fatalf("canary step 2 probes: got %v", got)
 	}
+	if got := canary.Steps[0].Verify; len(got) != 1 || got[0] != "exfil" {
+		t.Fatalf("canary step 1 verify: got %v", got)
+	}
+}
+
+func TestLoadRejectsUnknownVerifyProbe(t *testing.T) {
+	wantLoadError(t, "unknown-verify-probe", `unknown probe "port-scan"`)
 }
 
 func TestLoadRejectsAsymmetricExclusion(t *testing.T) {
@@ -101,7 +108,7 @@ func TestEmbeddedScenariosLoad(t *testing.T) {
 	for _, s := range list {
 		names = append(names, s.Name)
 	}
-	want := "dispatch-mirror,fault-injection,identity-routing,pricing-canary,replay,resilience"
+	want := "dispatch-mirror,egress-control,fault-injection,identity-routing,pricing-canary,replay,resilience"
 	if got := strings.Join(names, ","); got != want {
 		t.Fatalf("Load(FS): got %s, want %s", got, want)
 	}

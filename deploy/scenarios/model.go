@@ -24,9 +24,13 @@ const LabelScenario = "hail.demo/scenario"
 // specFile is the file in each scenario folder that defines the scenario.
 const specFile = "scenario.yaml"
 
+// ProbeAction is the action that runs probes: a step's probes, and its
+// verify probes.
+const ProbeAction = "rogue-probe"
+
 // actions holds the actions a step may name. flood-on and flood-off (spec
 // 7.1) belong to the enterprise rate limiting scenario and are rejected.
-var actions = []string{"rogue-probe", "chaos-on", "chaos-off", "kill-query-service"}
+var actions = []string{ProbeAction, "chaos-on", "chaos-off", "kill-query-service"}
 
 // probes holds the probes a rogue-probe step may list.
 var probes = []string{"history-forge", "trip-complete", "nats-dump", "exfil"}
@@ -57,6 +61,9 @@ type Step struct {
 	Action string   `json:"action,omitempty"`
 	// Probes lists the probes a rogue-probe action runs, in order.
 	Probes []string `json:"probes,omitempty"`
+	// Verify lists probes the mesh must deny before the step counts as
+	// applied, so a policy step is in effect when it reports done.
+	Verify []string `json:"verify,omitempty"`
 }
 
 // Vars are the namespaces manifests reference as template fields, e.g.
@@ -158,13 +165,13 @@ func (s *Scenario) checkStep(fsys fs.FS, st Step) error {
 	if st.Action != "" && !slices.Contains(actions, st.Action) {
 		return fmt.Errorf("unknown action %q", st.Action)
 	}
-	if st.Action == "rogue-probe" && len(st.Probes) == 0 {
+	if st.Action == ProbeAction && len(st.Probes) == 0 {
 		return errors.New("rogue-probe needs probes")
 	}
-	if st.Action != "rogue-probe" && len(st.Probes) > 0 {
+	if st.Action != ProbeAction && len(st.Probes) > 0 {
 		return errors.New("probes are only valid with rogue-probe")
 	}
-	for _, p := range st.Probes {
+	for _, p := range slices.Concat(st.Probes, st.Verify) {
 		if !slices.Contains(probes, p) {
 			return fmt.Errorf("unknown probe %q", p)
 		}

@@ -53,7 +53,20 @@ rules:
   - apiGroups: [security.istio.io]
     resources: [authorizationpolicies, peerauthentications]
     verbs: {{ $scenarioVerbs | toJson }}
-{{- range (list .Release.Namespace .Values.namespaces.infra) }}
+---
+# Egress control locks the egress waypoint.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ops-api
+  namespace: {{ .Values.namespaces.egress }}
+  labels:
+    app.kubernetes.io/part-of: hail
+rules:
+  - apiGroups: [security.istio.io]
+    resources: [authorizationpolicies]
+    verbs: {{ $scenarioVerbs | toJson }}
+{{- range (list .Release.Namespace .Values.namespaces.infra .Values.namespaces.egress) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

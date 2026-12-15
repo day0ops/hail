@@ -19,7 +19,7 @@ import (
 	"github.com/day0ops/hail/services/ops-api/internal/marker"
 )
 
-var vars = scenarios.Vars{AppNamespace: "app", InfraNamespace: "infra"}
+var vars = scenarios.Vars{AppNamespace: "app", InfraNamespace: "infra", EgressNamespace: "egress"}
 
 // fixture: canary (two route steps, excludes chaos), chaos (an action step
 // then a policy step in the infra namespace, excludes canary).
@@ -546,6 +546,12 @@ func TestRevertSweepsKindsNoStepRenders(t *testing.T) {
 	pa.SetNamespace("infra")
 	pa.SetName("scn-canary-pa")
 	r.fake.Put(pa)
+	ap := vs.DeepCopy()
+	ap.SetAPIVersion("security.istio.io/v1")
+	ap.SetKind("AuthorizationPolicy")
+	ap.SetNamespace("egress")
+	ap.SetName("scn-canary-egress")
+	r.fake.Put(ap)
 
 	if _, err := e.Revert(context.Background(), "canary"); err != nil {
 		t.Fatalf("Revert: %v", err)
@@ -592,5 +598,97 @@ func TestStepsPublished(t *testing.T) {
 	want := []string{"canary/1/20%", "canary/2/50%", "canary/0/" + engine.RevertedLabel}
 	if !slices.Equal(r.steps.published, want) {
 		t.Fatalf("published %v, want %v", r.steps.published, want)
+	}
+}
+
+// lockFixture is a scenario whose one step applies a policy and verifies
+// exfil is denied.
+var lockFixture = fstest.MapFS{
+	"lock/scenario.yaml": {Data: []byte(`title: Lock
+evidence: egress
+steps:
+  - label: Lock egress
+    apply: [policy.yaml]
+    verify: [exfil]
+`)},
+	"lock/policy.yaml": {Data: []byte(`apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-lock-policy
+  namespace: "{{ .EgressNamespace }}"
+  labels:
+    hail.demo/scenario: lock
+`)},
+}
+
+// verifyingProbe is a rogue-probe action that can verify. It records which
+// policies were applied when Verify ran, and answers fail.
+type verifyingProbe struct {
+	fake     *kubetest.Fake
+	fail     error
+	probes   []string
+	policies int
+}
+
+func (*verifyingProbe) Do(context.Context, string, scenarios.Step) error { return nil }
+
+func (*verifyingProbe) Undo(context.Context, string) error { return nil }
+
+func (p *verifyingProbe) Verify(ctx context.Context, probes []string) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("verify ran without a deadline")
+	}
+	p.probes = probes
+	p.policies = len(p.fake.All("hail.demo/scenario=lock"))
+	return p.fail
+}
+
+func lockEngine(t *testing.T, fake *kubetest.Fake, probe engine.Action) (*engine.Engine, error) {
+	t.Helper()
+	list, err := scenarios.Load(lockFixture)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return engine.New(fake, list, vars, map[string]engine.Action{scenarios.ProbeAction: probe}, nil)
+}
+
+func TestNextVerifiesAfterApplying(t *testing.T) {
+	fake := kubetest.NewFake()
+	probe := &verifyingProbe{fake: fake}
+	e, err := lockEngine(t, fake, probe)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	v, err := e.Next(context.Background(), "lock")
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if v.CurrentStep != 1 {
+		t.Fatalf("step: got %d, want 1", v.CurrentStep)
+	}
+	if !slices.Equal(probe.probes, []string{"exfil"}) || probe.policies != 1 {
+		t.Fatalf("Verify saw probes %v with %d policies applied, want [exfil] after the policy", probe.probes, probe.policies)
+	}
+}
+
+func TestNextFailsWhenStepNotInEffect(t *testing.T) {
+	fake := kubetest.NewFake()
+	probe := &verifyingProbe{fake: fake, fail: errors.New("probe exfil not denied after 50s: allowed 200 OK")}
+	e, err := lockEngine(t, fake, probe)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = e.Next(context.Background(), "lock")
+	if err == nil || !strings.Contains(err.Error(), "not in effect") || !strings.Contains(err.Error(), "exfil") {
+		t.Fatalf("Next: got %v, want a not-in-effect error naming exfil", err)
+	}
+	if got := currentSteps(t, e)["lock"]; got != 0 {
+		t.Fatalf("step: got %d, want 0 (unrecorded)", got)
+	}
+}
+
+func TestNewRejectsVerifyWithoutVerifier(t *testing.T) {
+	if _, err := lockEngine(t, kubetest.NewFake(), &recordingAction{}); err == nil {
+		t.Fatal("New: want error for a verify step without a verifying probe action")
 	}
 }

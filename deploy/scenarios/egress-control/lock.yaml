@@ -1,0 +1,25 @@
+# Spec 7.2 egress control: once any ALLOW policy binds the egress waypoint,
+# everything it does not allow is denied, so only payment reaches the
+# payment provider and every other host and caller gets 403 RBAC.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-egress-control-lock
+  namespace: {{ .EgressNamespace }}
+  labels:
+    hail.demo/scenario: egress-control
+spec:
+  targetRefs:
+    - kind: Gateway
+      group: gateway.networking.k8s.io
+      name: egress-waypoint
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/payment
+      to:
+        - operation:
+            hosts:
+              - api.paystub.example

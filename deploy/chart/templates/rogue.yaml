@@ -1,0 +1,32 @@
+{{- if .Values.services.rogue }}
+# The rogue attacks only when ops-api's rogue-probe action asks it to, so
+# no other workload may call it. Prometheus may scrape the metrics port.
+# Enforced by ztunnel (L4 only): the rogue namespace has no waypoint.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: rogue-l4
+  namespace: {{ .Values.namespaces.rogue }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    matchLabels:
+      app: rogue
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .Release.Namespace }}/sa/ops-api
+      to:
+        - operation:
+            ports: ["8080"]
+    - from:
+        - source:
+            principals:
+              - {{ .Values.prometheus.principal }}
+      to:
+        - operation:
+            ports: ["9102"]
+{{- end }}

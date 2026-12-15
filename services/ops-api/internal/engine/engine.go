@@ -59,6 +59,14 @@ type Action interface {
 	Undo(ctx context.Context, scenario string) error
 }
 
+// Verifier is implemented by the scenarios.ProbeAction action. Next uses it
+// to hold back a step that lists verify probes until it is in effect.
+type Verifier interface {
+	// Verify returns once the mesh denies every one of probes, or an error
+	// saying which probe still got through when ctx ends first.
+	Verify(ctx context.Context, probes []string) error
+}
+
 // StepPublisher announces applied and reverted steps. It is best effort
 // and reports nothing back, so a failed publish never fails a step.
 type StepPublisher interface {
@@ -115,7 +123,11 @@ func sweepTargets(v scenarios.Vars) []target {
 	for _, gvk := range []schema.GroupVersionKind{authz, peer, vs, dr, route, cm} {
 		out = append(out, target{gvk: gvk, ns: v.AppNamespace})
 	}
-	return append(out, target{gvk: authz, ns: v.InfraNamespace}, target{gvk: peer, ns: v.InfraNamespace})
+	return append(out,
+		target{gvk: authz, ns: v.InfraNamespace},
+		target{gvk: peer, ns: v.InfraNamespace},
+		target{gvk: authz, ns: v.EgressNamespace},
+	)
 }
 
 type entry struct {
@@ -192,6 +204,11 @@ func (e *Engine) newEntry(s scenarios.Scenario) (entry, error) {
 				en.targets = append(en.targets, t)
 			}
 		}
+		if len(st.Verify) > 0 {
+			if _, ok := e.actions[scenarios.ProbeAction].(Verifier); !ok {
+				return entry{}, fmt.Errorf("step %d verifies probes, but no %s action that can verify is registered", i+1, scenarios.ProbeAction)
+			}
+		}
 		if st.Action == "" || slices.Contains(en.actions, st.Action) {
 			continue
 		}
@@ -252,10 +269,10 @@ func (e *Engine) lookup(ctx context.Context, name string) (entry, map[string]int
 	return e.entries[i], steps, nil
 }
 
-// Next applies name's next step: its manifests, its deletes, then its
-// action, and records the step with the action's staged state in the
-// marker last. A failure partway leaves the step unrecorded; retrying Next
-// re-applies it idempotently.
+// Next applies name's next step: its manifests, its deletes, then waits
+// for its verify probes to be denied, then runs its action, and records the
+// step with the action's staged state in the marker last. A failure partway
+// leaves the step unrecorded; retrying Next re-applies it idempotently.
 func (e *Engine) Next(ctx context.Context, name string) (ScenarioView, error) {
 	if !e.tryAcquire() {
 		return ScenarioView{}, ErrBusy
@@ -311,8 +328,14 @@ func (e *Engine) applyStep(ctx context.Context, en entry, step int) error {
 			return err
 		}
 	}
+	st := s.Steps[step-1]
+	if len(st.Verify) > 0 {
+		if err := e.actions[scenarios.ProbeAction].(Verifier).Verify(ctx, st.Verify); err != nil {
+			return fmt.Errorf("not in effect: %w", err)
+		}
+	}
 	ctx, staged := marker.WithStaging(ctx)
-	if st := s.Steps[step-1]; st.Action != "" {
+	if st.Action != "" {
 		if err := e.actions[st.Action].Do(ctx, s.Name, st); err != nil {
 			return fmt.Errorf("action %s: %w", st.Action, err)
 		}

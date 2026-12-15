@@ -1,0 +1,6 @@
+title: Lock
+evidence: probes
+steps:
+  - label: Lock
+    action: chaos-on
+    verify: [port-scan]

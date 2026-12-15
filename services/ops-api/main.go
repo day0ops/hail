@@ -51,6 +51,7 @@ func chaosScenarios(list []scenarios.Scenario) []string {
 func main() {
 	natsURL := requireEnv("NATS_URL")
 	promURL := requireEnv("PROMETHEUS_URL")
+	rogueURL := requireEnv("ROGUE_URL")
 	vars := scenarios.Vars{
 		AppNamespace:      requireEnv("APP_NAMESPACE"),
 		InfraNamespace:    requireEnv("INFRA_NAMESPACE"),
@@ -95,18 +96,28 @@ func main() {
 		Toggle:    actions.HTTPToggle{HTTP: httpx.Client(), Port: "9090"},
 		Namespace: vars.AppNamespace,
 	}
+	hub := feed.New(feed.DefaultHeartbeat)
+	agg := evidence.New(hub)
+	publisher := evidence.Publisher{JS: js}
+	rogueHTTP := httpx.Client()
+	rogueHTTP.Timeout = actions.RogueTimeout
 	eng, err := engine.New(k, list, vars, map[string]engine.Action{
 		"kill-query-service": actions.KillQueryService{Client: k, Namespace: vars.AppNamespace},
 		"chaos-on":           actions.ChaosOn{Chaos: chaos},
 		"chaos-off":          actions.ChaosOff{Chaos: chaos},
-	}, evidence.Publisher{JS: js})
+		"rogue-probe": actions.RogueProbe{
+			HTTP:     rogueHTTP,
+			RogueURL: rogueURL,
+			Trips:    agg.Trips,
+			Results:  publisher,
+			TripWait: 30 * time.Second,
+		},
+	}, publisher)
 	if err != nil {
 		log.Fatalf("ops-api: %v", err)
 	}
 	go chaos.Run(ctx, chaosScenarios(list))
 
-	hub := feed.New(feed.DefaultHeartbeat)
-	agg := evidence.New(hub)
 	runDone := make(chan error, 1)
 	go func() {
 		runDone <- agg.Run(ctx, evidence.Sources{

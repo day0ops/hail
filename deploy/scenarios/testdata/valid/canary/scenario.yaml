@@ -4,6 +4,7 @@ excludes: [identity]
 steps:
   - label: "20%"
     apply: [route-20.yaml]
+    verify: [exfil]
   - label: Probe
     action: rogue-probe
     probes: [history-forge, nats-dump]
