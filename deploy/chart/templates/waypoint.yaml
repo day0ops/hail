@@ -9,15 +9,17 @@ spec:
   gatewayClassName: istio-waypoint
   infrastructure:
     annotations:
-      # Envoy drops these counters by default; retry and ejection scenarios read them.
-      # A policy step replaces the filter chains, and connections on the old
-      # ones keep the old policy until the drain ends: 5 s, not the default 45 s.
+      # Envoy drops these counters by default; the retry, ejection and
+      # mirror evidence reads them. A policy step replaces the filter
+      # chains, and connections on the old ones keep the old policy until
+      # the drain ends: 5 s instead of the default 45 s.
       proxy.istio.io/config: |
         drainDuration: 5s
         proxyStatsMatcher:
           inclusionRegexps:
             - ".*upstream_rq_retry.*"
             - ".*outlier_detection.*"
+            - ".*upstream_rq_total"
   listeners:
     - name: mesh
       port: 15008

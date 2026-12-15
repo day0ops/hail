@@ -153,10 +153,11 @@ func TestMatchSuccessRateFromAttempts(t *testing.T) {
 }
 
 // TestPromQueriesUseCanonicalService checks that waypoint queries filter on
-// the waypoint reporter and, for matching, on destination_canonical_service,
-// which an HTTPRoute does not rewrite.
+// the waypoint reporter and never on destination_service_name, which an
+// HTTPRoute rewrites, and that the mirror count reads the matching-v2
+// cluster.
 func TestPromQueriesUseCanonicalService(t *testing.T) {
-	for _, q := range []string{queryMirrored, query4xx, query5xx} {
+	for _, q := range []string{query4xx, query5xx} {
 		if !strings.Contains(q, `reporter="waypoint"`) {
 			t.Errorf("%s: want reporter=\"waypoint\"", q)
 		}
@@ -164,8 +165,8 @@ func TestPromQueriesUseCanonicalService(t *testing.T) {
 			t.Errorf("%s: must not filter on destination_service_name", q)
 		}
 	}
-	if !strings.Contains(queryMirrored, `destination_canonical_service="matching"`) {
-		t.Errorf("%s: want destination_canonical_service=\"matching\"", queryMirrored)
+	if !strings.Contains(queryMirrored, `envoy_cluster_upstream_rq_total{cluster_name=~"inbound-vip\\|80\\|http\\|matching-v2\\.`) {
+		t.Errorf("%s: want the waypoint's matching-v2 cluster", queryMirrored)
 	}
 }
 
