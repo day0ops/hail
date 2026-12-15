@@ -190,6 +190,28 @@ spec:
       backendRefs:
         - name: query-service
           port: 80
+    # Above ops-api's 60 s step timeout; Envoy's 15 s default would cut
+    # longer steps such as rogue probes and reset.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/ops
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt-ops
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: ops-api
+          port: 80
+      timeouts:
+        request: 90s
     - matches:
         - path:
             type: PathPrefix

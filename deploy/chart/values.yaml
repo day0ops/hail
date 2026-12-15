@@ -9,6 +9,10 @@ namespaces:
   # The app namespace is the release namespace.
   infra: rideshare-infra
   external: external
+  # ops-api renders scenario manifests for these; the namespaces themselves
+  # come with the egress and rogue workloads.
+  egress: egress
+  rogue: rogue
 
 # Identity of the platform's Prometheus server (hack/up.sh installs it),
 # admitted by L4 policies on the scrape port.
@@ -124,7 +128,8 @@ defaultResources:
 # update strategy type; env values are templates; secretEnv maps an env var
 # to the Secret holding it under the same key; waitForDatabase holds the pod
 # until the database accepts a login, using the PGHOST, PGUSER, PGPASSWORD
-# and PGDATABASE keys of secretEnv.DATABASE_URL's Secret.
+# and PGDATABASE keys of secretEnv.DATABASE_URL's Secret; useWaypoint sets
+# the Service's istio.io/use-waypoint label.
 services:
   trip-service:
     ns: app
@@ -265,6 +270,28 @@ services:
       TRIP_URL: "http://ingress.{{ .Release.Namespace }}/api/trips"
       QUERY_URL: "http://ingress.{{ .Release.Namespace }}/api/query"
       BROWSE_QPS: "10"
+  ops-api:
+    ns: app
+    replicas: 1
+    # Singleton: one in-process slot serializes scenario steps.
+    strategy: Recreate
+    # A policy step replaces the waypoint's filter chains and cuts requests
+    # still on the old ones when the drain ends, so ops-api's own steps and
+    # resets must not ride the waypoint. ops-api-l4 enforces its callers.
+    useWaypoint: none
+    env:
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      APP_NAMESPACE: "{{ .Release.Namespace }}"
+      INFRA_NAMESPACE: "{{ .Values.namespaces.infra }}"
+      EGRESS_NAMESPACE: "{{ .Values.namespaces.egress }}"
+      EXTERNAL_NAMESPACE: "{{ .Values.namespaces.external }}"
+      PUBLIC_URL: "{{ .Values.keycloak.publicURL }}"
+      PROMETHEUS_URL: http://prometheus-server.observability
+      JOIN_ADMIN_URL: "http://join.{{ .Release.Namespace }}:9090"
+      HISTORY_ADMIN_URL: "http://history-service.{{ .Release.Namespace }}:9090"
+      ROGUE_URL: "http://rogue.{{ .Values.namespaces.rogue }}"
+      JWKS_URL: "http://keycloak.{{ .Values.namespaces.infra }}.svc.cluster.local:8080{{ .Values.keycloak.relativePath }}/realms/hail/protocol/openid-connect/certs"
   payment-provider:
     ns: external
     replicas: 1

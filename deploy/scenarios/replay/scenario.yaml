@@ -1,0 +1,5 @@
+title: Replay read model
+evidence: replay
+steps:
+  - label: Kill query service
+    action: kill-query-service

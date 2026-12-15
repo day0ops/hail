@@ -1,0 +1,25 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: scn-canary-route
+  labels:
+    hail.demo/scenario: canary
+spec:
+  parentRefs:
+    - kind: Service
+      group: ""
+      name: pricing
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-canary-infra
+  namespace: "{{ .InfraNamespace }}"
+  labels:
+    hail.demo/scenario: canary
+spec:
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress

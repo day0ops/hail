@@ -1,0 +1,9 @@
+title: Canary
+evidence: quotes
+excludes: [identity]
+steps:
+  - label: "20%"
+    apply: [route-20.yaml]
+  - label: Probe
+    action: rogue-probe
+    probes: [history-forge, nats-dump]

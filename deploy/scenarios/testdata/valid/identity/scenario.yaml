@@ -1,0 +1,6 @@
+title: Identity
+evidence: quotesByTier
+excludes: [canary]
+steps:
+  - label: Beta riders to v2
+    action: kill-query-service

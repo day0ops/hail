@@ -1,0 +1,101 @@
+{{- if index .Values.services "ops-api" }}
+{{- $scenarioVerbs := list "get" "list" "create" "patch" "delete" }}
+# ops-api's access is exactly what the scenarios and reset touch; revert
+# sweeps these kinds (engine.sweepTargets). Apply needs create as well as
+# patch because server-side apply creates objects.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ops-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+rules:
+  - apiGroups: [security.istio.io]
+    resources: [authorizationpolicies, peerauthentications]
+    verbs: {{ $scenarioVerbs | toJson }}
+  - apiGroups: [networking.istio.io]
+    resources: [virtualservices, destinationrules]
+    verbs: {{ $scenarioVerbs | toJson }}
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: {{ $scenarioVerbs | toJson }}
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways]
+    verbs: [get]
+  # Scenario markers; update is the conditional write outside a step.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: {{ append $scenarioVerbs "update" | toJson }}
+  # Replay kills query-service pods; chaos finds a matching pod.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+  # Reset restarts and scales only these; patching any other pod template
+  # would let ops-api run code as any identity in the namespace.
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, deployments/scale]
+    resourceNames: [query-service, dispatch, driver-simulator, rider-simulator]
+    verbs: [get, patch]
+---
+# Zero-trust locks down the infra workloads too.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ops-api
+  namespace: {{ .Values.namespaces.infra }}
+  labels:
+    app.kubernetes.io/part-of: hail
+rules:
+  - apiGroups: [security.istio.io]
+    resources: [authorizationpolicies, peerauthentications]
+    verbs: {{ $scenarioVerbs | toJson }}
+{{- range (list .Release.Namespace .Values.namespaces.infra) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ops-api
+  namespace: {{ . }}
+  labels:
+    app.kubernetes.io/part-of: hail
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ops-api
+subjects:
+  - kind: ServiceAccount
+    name: ops-api
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+# ops-api bypasses the waypoint (values.yaml), so this is its only policy:
+# connections from kgateway, plus Prometheus on the metrics port.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ops-api-l4
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    matchLabels:
+      app: ops-api
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .Release.Namespace }}/sa/ingress
+    - from:
+        - source:
+            principals:
+              - {{ .Values.prometheus.principal }}
+      to:
+        - operation:
+            ports: ["9102"]
+{{- end }}

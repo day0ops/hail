@@ -1,0 +1,109 @@
+// Package api is ops-api's HTTP surface. The gateway serves it under
+// /api/ops with the prefix stripped and admits only the ops role.
+package api
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/day0ops/hail/pkg/httpx"
+	"github.com/day0ops/hail/services/ops-api/internal/engine"
+)
+
+// Engine is the scenario engine the API drives.
+type Engine interface {
+	List(ctx context.Context) ([]engine.ScenarioView, error)
+	Next(ctx context.Context, name string) (engine.ScenarioView, error)
+	Revert(ctx context.Context, name string) (engine.ScenarioView, error)
+	Rerun(ctx context.Context, name string) (engine.ScenarioView, error)
+}
+
+// API serves the scenario endpoints.
+type API struct {
+	Engine Engine
+}
+
+// conflictBody is the 409 scenario_conflict body: the shared error shape
+// plus the active scenarios that block the step.
+type conflictBody struct {
+	httpx.ErrorBody
+	BlockedBy []string `json:"blockedBy"`
+}
+
+// EchoResponse is the GET /echo body.
+type EchoResponse struct {
+	Headers map[string]string `json:"headers"`
+}
+
+// Handler returns the API's routes.
+func (a *API) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/scenarios", httpx.AllowMethod(http.MethodGet, a.list))
+	mux.HandleFunc("/scenarios/{name}/next", httpx.AllowMethod(http.MethodPost, a.step(a.Engine.Next)))
+	mux.HandleFunc("/scenarios/{name}/revert", httpx.AllowMethod(http.MethodPost, a.step(a.Engine.Revert)))
+	mux.HandleFunc("/scenarios/{name}/rerun", httpx.AllowMethod(http.MethodPost, a.step(a.Engine.Rerun)))
+	mux.HandleFunc("/echo", httpx.AllowMethod(http.MethodGet, echo))
+	return mux
+}
+
+func (a *API) list(w http.ResponseWriter, r *http.Request) {
+	views, err := a.Engine.List(r.Context())
+	if err != nil {
+		log.Printf("ops-api: list scenarios: %v", err)
+		httpx.WriteError(w, http.StatusInternalServerError, "internal", "failed to read scenario state")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, views)
+}
+
+func (a *API) step(fn func(context.Context, string) (engine.ScenarioView, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v, err := fn(r.Context(), r.PathValue("name"))
+		if err != nil {
+			writeEngineError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, v)
+	}
+}
+
+func writeEngineError(w http.ResponseWriter, r *http.Request, err error) {
+	var conflict *engine.ConflictError
+	switch {
+	case errors.Is(err, engine.ErrUnknownScenario):
+		httpx.WriteError(w, http.StatusNotFound, "unknown_scenario", "no scenario named "+r.PathValue("name"))
+	case errors.As(err, &conflict):
+		httpx.WriteJSON(w, http.StatusConflict, conflictBody{
+			ErrorBody: httpx.ErrorBody{Error: httpx.Error{Code: "scenario_conflict", Message: err.Error()}},
+			BlockedBy: conflict.BlockedBy,
+		})
+	case errors.Is(err, engine.ErrLastStep):
+		httpx.WriteError(w, http.StatusConflict, "last_step", "scenario is already at its last step")
+	case errors.Is(err, engine.ErrNotActive):
+		httpx.WriteError(w, http.StatusConflict, "not_active", "current step has no action to rerun")
+	case errors.Is(err, engine.ErrStepUnknown):
+		httpx.WriteError(w, http.StatusConflict, "step_unknown", "revert the scenario")
+	case errors.Is(err, engine.ErrBusy):
+		httpx.WriteError(w, http.StatusConflict, "engine_busy", "another step or reset is running; try again when it finishes")
+	default:
+		log.Printf("ops-api: %s %s: %v", r.Method, r.URL.Path, err)
+		httpx.WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+	}
+}
+
+// echo reports the request headers ops-api received, so a test can prove
+// the gateway strips Authorization and sets the rider headers. A present
+// Authorization value is never echoed.
+func echo(w http.ResponseWriter, r *http.Request) {
+	headers := make(map[string]string, len(r.Header))
+	for name, values := range r.Header {
+		headers[strings.ToLower(name)] = strings.Join(values, ", ")
+	}
+	if _, ok := headers["authorization"]; ok {
+		headers["authorization"] = "present"
+	}
+	httpx.WriteJSON(w, http.StatusOK, EchoResponse{Headers: headers})
+}
