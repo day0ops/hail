@@ -31,9 +31,31 @@ const dispatchDurable = "dispatch"
 
 // workerPoolSize bounds concurrent Step calls, so a stalled trip can't block
 // the others. One Step can make up to 5 match and assign round trips, each
-// bounded by httpx.Client's timeout, so natsx.StepTimeout caps it inside the
+// bounded by its client's timeout, so natsx.StepTimeout caps it inside the
 // consumer's AckWait.
 const workerPoolSize = 32
+
+// defaultMatchTimeout bounds one matching call. It exceeds the fault
+// scenario's 12 s injected delay, so a delayed match still lands (spec 7.2),
+// and stays under natsx.StepTimeout so the nak still beats AckWait.
+const defaultMatchTimeout = 15 * time.Second
+
+// matchTimeout reads MATCH_TIMEOUT, a Go duration, defaulting to
+// defaultMatchTimeout. It must be positive and below natsx.StepTimeout.
+func matchTimeout(getenv func(string) string) (time.Duration, error) {
+	raw := getenv("MATCH_TIMEOUT")
+	if raw == "" {
+		return defaultMatchTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("MATCH_TIMEOUT: %w", err)
+	}
+	if d <= 0 || d >= natsx.StepTimeout {
+		return 0, fmt.Errorf("MATCH_TIMEOUT %s must be positive and below %s", d, natsx.StepTimeout)
+	}
+	return d, nil
+}
 
 // opsMatchSubject is the OPS telemetry subject published for every Step.
 const opsMatchSubject = "ops.match"
@@ -136,6 +158,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("dispatch: %v", err)
 	}
+	matchHTTP := httpx.Client()
+	matchHTTP.Timeout, err = matchTimeout(os.Getenv)
+	if err != nil {
+		log.Fatalf("dispatch: %v", err)
+	}
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -161,7 +188,7 @@ func main() {
 
 	d := &dispatcher{
 		saga: &saga.Saga{
-			Matcher: &clients.Matching{BaseURL: matchingURL, HTTP: httpx.Client()},
+			Matcher: &clients.Matching{BaseURL: matchingURL, HTTP: matchHTTP},
 			Trips:   &clients.Trips{BaseURL: tripURL, HTTP: httpx.Client()},
 			Clock:   time.Now,
 		},
