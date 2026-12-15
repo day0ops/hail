@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTokenProvider } from "../api/client";
+import { createApiFetch } from "../api/client";
 import { fetchRoute, NoRouteError, parseRoute } from "./route";
 
 const ok = {
@@ -39,20 +39,19 @@ describe("parseRoute", () => {
 });
 
 describe("fetchRoute", () => {
+  const api = createApiFetch(() => Promise.resolve("tok"));
   const fetchMock = vi.fn<typeof fetch>();
   beforeEach(() => {
     vi.stubGlobal("fetch", fetchMock);
-    setTokenProvider(() => Promise.resolve("tok"));
   });
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
-    setTokenProvider(undefined);
   });
 
   it("requests lng,lat pairs with full geojson geometry", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify(ok)));
-    await fetchRoute({ lng: -122.4194, lat: 37.7749 }, { lng: -122.4083, lat: 37.7837 });
+    await fetchRoute(api, { lng: -122.4194, lat: 37.7749 }, { lng: -122.4083, lat: 37.7837 });
     expect(fetchMock.mock.calls[0]![0]).toBe(
       "/api/route/route/v1/driving/-122.4194,37.7749;-122.4083,37.7837?overview=full&geometries=geojson",
     );
@@ -60,6 +59,6 @@ describe("fetchRoute", () => {
 
   it("maps an HTTP 400 NoRoute body to NoRouteError", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: "NoRoute", message: "x" }), { status: 400 }));
-    await expect(fetchRoute({ lng: 0, lat: 0 }, { lng: 1, lat: 1 })).rejects.toBeInstanceOf(NoRouteError);
+    await expect(fetchRoute(api, { lng: 0, lat: 0 }, { lng: 1, lat: 1 })).rejects.toBeInstanceOf(NoRouteError);
   });
 });

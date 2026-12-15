@@ -1,7 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTokenProvider } from "../api/client";
 import type { HistoryPage } from "../api/history";
 import { renderRoutes } from "../test/router";
 import { historyRide, json } from "./fixtures";
@@ -64,13 +63,11 @@ function renderList() {
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("IntersectionObserver", StubObserver);
-  setTokenProvider(() => Promise.resolve("tok"));
 });
 
 afterEach(() => {
   fetchMock.mockReset();
   observers.clear();
-  setTokenProvider(undefined);
   vi.unstubAllGlobals();
 });
 

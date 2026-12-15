@@ -2,20 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { useTheme } from "../theme/ThemeProvider";
+import { BrandMark } from "./BrandMark";
 
 function initials(name: string): string {
   const parts = name.split(/[^a-z0-9]+/i).filter(Boolean);
   const letters = parts.length > 1 ? parts[0]!.charAt(0) + parts[1]!.charAt(0) : name.slice(0, 2);
   return letters.toUpperCase();
-}
-
-function BrandMark() {
-  return (
-    <svg className="nav__mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="currentColor" />
-      <path d="M10 8v16M22 8v16M10 16h12" stroke="var(--bg)" strokeWidth="3.4" strokeLinecap="round" />
-    </svg>
-  );
 }
 
 function ThemeIcon({ theme }: { theme: "night" | "soft" }) {
@@ -32,7 +24,8 @@ function ThemeIcon({ theme }: { theme: "night" | "soft" }) {
 }
 
 function AvatarMenu() {
-  const { user, logout } = useAuth();
+  const { user, mode, logout } = useAuth();
+  const guest = mode === "guest";
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -63,7 +56,7 @@ function AvatarMenu() {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        {initials(user.name)}
+        {guest ? "G" : initials(user.name)}
       </button>
       {open && (
         <div className="menu" role="menu">
@@ -72,7 +65,7 @@ function AvatarMenu() {
             <span className="tier">{user.tier}</span>
           </div>
           <button className="menu__item" role="menuitem" onClick={() => void logout()}>
-            Log out
+            {guest ? "Leave" : "Log out"}
           </button>
         </div>
       )}
@@ -88,7 +81,7 @@ export function TopNav() {
   return (
     <header className="nav">
       <Link to="/ride" className="nav__brand" aria-label="Hail">
-        <BrandMark />
+        <BrandMark className="nav__mark" />
         <span>Hail</span>
       </Link>
       <nav className="nav__links" aria-label="Primary">

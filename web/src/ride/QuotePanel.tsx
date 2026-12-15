@@ -1,6 +1,7 @@
 import { PeekEnd } from "../components/BottomSheet";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, apiFetch } from "../api/client";
+import { useApi } from "../api/ApiScope";
+import { ApiError } from "../api/client";
 import { formatCountdown, formatDistance, simulatedLegSeconds } from "./countdown";
 import { formatFare } from "./format";
 import { Stops } from "./Stops";
@@ -80,6 +81,7 @@ interface QuotePanelProps {
  * Confirm is idempotent.
  */
 export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: QuotePanelProps) {
+  const api = useApi();
   const [held, setHeld] = useState<HeldQuote | null>(null);
   const quote = held?.quote ?? null;
   const [previousFare, setPreviousFare] = useState<number | null>(null);
@@ -91,7 +93,7 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
   const inFlight = useRef(false);
 
   const requote = useCallback(async (): Promise<Quote> => {
-    const q = await apiFetch<Quote>("/api/trips/quotes", {
+    const q = await api<Quote>("/api/trips/quotes", {
       method: "POST",
       body: JSON.stringify({ pickup, dropoff }),
     });
@@ -103,7 +105,7 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
     setHeld(h);
     setLoadError(null);
     return q;
-  }, [pickup, dropoff]);
+  }, [api, pickup, dropoff]);
 
   const load = useCallback(() => {
     requote().catch((err: unknown) => {
@@ -122,7 +124,7 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
   }, [held, load]);
 
   const book = (q: Quote) =>
-    apiFetch<TripView>("/api/trips/rides", {
+    api<TripView>("/api/trips/rides", {
       method: "POST",
       body: JSON.stringify({ tripId, quoteToken: q.quoteToken }),
     });

@@ -1,6 +1,6 @@
 // Wire shapes from pkg/api/history.go.
 import type { Place } from "../ride/types";
-import { apiFetch } from "./client";
+import type { ApiFetch } from "./client";
 
 /** api.HistoryDriver: a past ride's driver, without a rating. */
 export interface HistoryDriver {
@@ -45,13 +45,13 @@ export interface HistoryPage {
 export const HISTORY_PAGE_SIZE = 15;
 
 /** Fetches one page of the rider's past rides, newest first, starting after cursor. */
-export function fetchHistoryPage(cursor: string | undefined, signal?: AbortSignal): Promise<HistoryPage> {
+export function fetchHistoryPage(api: ApiFetch, cursor: string | undefined, signal?: AbortSignal): Promise<HistoryPage> {
   const params = new URLSearchParams({ limit: String(HISTORY_PAGE_SIZE) });
   if (cursor) params.set("cursor", cursor);
-  return apiFetch<HistoryPage>(`/api/history/rides?${params}`, { signal });
+  return api<HistoryPage>(`/api/history/rides?${params}`, { signal });
 }
 
 /** Fetches one of the rider's past rides; a ride that isn't theirs is a 404 ApiError. */
-export function fetchHistoryRide(tripId: string, signal?: AbortSignal): Promise<HistoryRide> {
-  return apiFetch<HistoryRide>(`/api/history/rides/${encodeURIComponent(tripId)}`, { signal });
+export function fetchHistoryRide(api: ApiFetch, tripId: string, signal?: AbortSignal): Promise<HistoryRide> {
+  return api<HistoryRide>(`/api/history/rides/${encodeURIComponent(tripId)}`, { signal });
 }

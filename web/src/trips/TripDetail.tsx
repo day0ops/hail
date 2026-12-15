@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { ApiError } from "../api/client";
+import { useApi } from "../api/ApiScope";
 import { fetchHistoryRide, type HistoryRide } from "../api/history";
 import { BottomSheet, PeekEnd, type Snap } from "../components/BottomSheet";
 import { PHONE_QUERY, useMediaQuery } from "../components/useMediaQuery";
@@ -158,9 +159,10 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
  */
 export function TripDetail({ tripId }: { tripId: string }) {
   const { theme } = useTheme();
+  const api = useApi();
   const query = useQuery({
     queryKey: ["history", "ride", tripId],
-    queryFn: ({ signal }) => fetchHistoryRide(tripId, signal),
+    queryFn: ({ signal }) => fetchHistoryRide(api, tripId, signal),
     // A pending payment settles after the ride ends, so a revisit refetches.
     staleTime: 0,
   });

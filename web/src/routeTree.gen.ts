@@ -11,7 +11,9 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CallbackRouteImport } from './routes/callback'
+import { Route as JoinRouteImport } from './routes/join'
 import { Route as RideRouteImport } from './routes/ride'
+import { Route as OpsJoinRouteImport } from './routes/ops.join'
 import { Route as TripsIndexRouteImport } from './routes/trips.index'
 import { Route as TripsTripIdRouteImport } from './routes/trips.$tripId'
 
@@ -25,9 +27,19 @@ const CallbackRoute = CallbackRouteImport.update({
   path: '/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
+const JoinRoute = JoinRouteImport.update({
+  id: '/join',
+  path: '/join',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RideRoute = RideRouteImport.update({
   id: '/ride',
   path: '/ride',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OpsJoinRoute = OpsJoinRouteImport.update({
+  id: '/ops/join',
+  path: '/ops/join',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TripsIndexRoute = TripsIndexRouteImport.update({
@@ -44,14 +56,18 @@ const TripsTripIdRoute = TripsTripIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/callback': typeof CallbackRoute
+  '/join': typeof JoinRoute
   '/ride': typeof RideRoute
+  '/ops/join': typeof OpsJoinRoute
   '/trips/$tripId': typeof TripsTripIdRoute
   '/trips/': typeof TripsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/callback': typeof CallbackRoute
+  '/join': typeof JoinRoute
   '/ride': typeof RideRoute
+  '/ops/join': typeof OpsJoinRoute
   '/trips/$tripId': typeof TripsTripIdRoute
   '/trips': typeof TripsIndexRoute
 }
@@ -59,22 +75,48 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/callback': typeof CallbackRoute
+  '/join': typeof JoinRoute
   '/ride': typeof RideRoute
+  '/ops/join': typeof OpsJoinRoute
   '/trips/$tripId': typeof TripsTripIdRoute
   '/trips/': typeof TripsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/callback' | '/ride' | '/trips/$tripId' | '/trips/'
+  fullPaths:
+    | '/'
+    | '/callback'
+    | '/join'
+    | '/ride'
+    | '/ops/join'
+    | '/trips/$tripId'
+    | '/trips/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/callback' | '/ride' | '/trips/$tripId' | '/trips'
-  id: '__root__' | '/' | '/callback' | '/ride' | '/trips/$tripId' | '/trips/'
+  to:
+    | '/'
+    | '/callback'
+    | '/join'
+    | '/ride'
+    | '/ops/join'
+    | '/trips/$tripId'
+    | '/trips'
+  id:
+    | '__root__'
+    | '/'
+    | '/callback'
+    | '/join'
+    | '/ride'
+    | '/ops/join'
+    | '/trips/$tripId'
+    | '/trips/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CallbackRoute: typeof CallbackRoute
+  JoinRoute: typeof JoinRoute
   RideRoute: typeof RideRoute
+  OpsJoinRoute: typeof OpsJoinRoute
   TripsTripIdRoute: typeof TripsTripIdRoute
   TripsIndexRoute: typeof TripsIndexRoute
 }
@@ -95,11 +137,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/join': {
+      id: '/join'
+      path: '/join'
+      fullPath: '/join'
+      preLoaderRoute: typeof JoinRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/ride': {
       id: '/ride'
       path: '/ride'
       fullPath: '/ride'
       preLoaderRoute: typeof RideRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ops/join': {
+      id: '/ops/join'
+      path: '/ops/join'
+      fullPath: '/ops/join'
+      preLoaderRoute: typeof OpsJoinRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/trips/': {
@@ -122,7 +178,9 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CallbackRoute: CallbackRoute,
+  JoinRoute: JoinRoute,
   RideRoute: RideRoute,
+  OpsJoinRoute: OpsJoinRoute,
   TripsTripIdRoute: TripsTripIdRoute,
   TripsIndexRoute: TripsIndexRoute,
 }

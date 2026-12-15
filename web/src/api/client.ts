@@ -17,12 +17,8 @@ export class ApiError extends Error {
 /** Returns the rider's access token; refresh forces a renewal after the server rejected the cached one. */
 export type TokenProvider = (opts?: { refresh?: boolean }) => Promise<string>;
 
-let tokenProvider: TokenProvider | undefined;
-
-/** Registers where apiFetch gets the bearer token; AuthProvider calls this. */
-export function setTokenProvider(provider: TokenProvider | undefined) {
-  tokenProvider = provider;
-}
+/** Fetches a same-origin API path with a bearer token and parses the JSON response. */
+export type ApiFetch = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 /** Builds an ApiError from a non-2xx response, parsing its JSON error body when there is one. */
 export async function toApiError(res: Response): Promise<ApiError> {
@@ -46,15 +42,16 @@ export async function toApiError(res: Response): Promise<ApiError> {
 }
 
 /**
- * Fetches a same-origin API path with the rider's bearer token and parses the
- * JSON response. A 401 is retried once with a renewed token, since the gateway
- * can reject a token that is still valid by its local expiry (a realm reset, a
- * clock edge). Pass `init.signal` to cancel a superseded request.
+ * Binds an ApiFetch to one token provider, so a request and its retry always
+ * use the same session. A 401 is retried once with a renewed token, since the
+ * gateway can reject a token that is still valid by its local expiry (a realm
+ * reset, a clock edge). Pass `init.signal` to cancel a superseded request.
  */
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const provider = tokenProvider;
-  if (!provider) throw new Error("apiFetch: no token provider registered");
+export function createApiFetch(provider: TokenProvider): ApiFetch {
+  return <T,>(path: string, init: RequestInit = {}) => request<T>(provider, path, init);
+}
 
+async function request<T>(provider: TokenProvider, path: string, init: RequestInit): Promise<T> {
   const send = async (refresh: boolean) => {
     const token = await provider(refresh ? { refresh: true } : undefined);
     init.signal?.throwIfAborted();

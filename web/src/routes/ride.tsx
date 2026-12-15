@@ -3,7 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { LineString } from "geojson";
 import type { LngLat as MapLngLat } from "maplibre-gl";
 import { useCallback, useState, type ReactNode } from "react";
-import { ApiError, apiFetch } from "../api/client";
+import { useApi } from "../api/ApiScope";
+import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { RequireAuth } from "../auth/RequireAuth";
 import { BottomSheet, PeekEnd, type Snap } from "../components/BottomSheet";
@@ -79,6 +80,7 @@ function Ride() {
   const { theme } = useTheme();
   const accent = ACCENT[theme];
   const { renewing } = useAuth();
+  const api = useApi();
   const { view, status, applyTrip } = useRiderStream();
   const [local, setLocal] = useState<LocalState>({ draft: "plan" });
   const [pickup, setPickup] = useState<Place | null>(UNION_SQUARE);
@@ -145,7 +147,7 @@ function Ride() {
       queryClient
         .fetchQuery({
           queryKey: ["places", "reverse", { lat, lng }],
-          queryFn: ({ signal }) => apiFetch<PlaceResult>(`/api/places/reverse?lat=${lat}&lng=${lng}`, { signal }),
+          queryFn: ({ signal }) => api<PlaceResult>(`/api/places/reverse?lat=${lat}&lng=${lng}`, { signal }),
         })
         .then(
           (r) => setPlace(field, { lat: r.lat, lng: r.lng, label: r.label }),
@@ -156,7 +158,7 @@ function Ride() {
           },
         );
     },
-    [stage, target, setPlace, queryClient],
+    [stage, target, setPlace, queryClient, api],
   );
 
   const follow = useCallback((t: TripView) => {
@@ -176,7 +178,7 @@ function Ride() {
   const cancel = useCallback(async () => {
     if (!tripId) return;
     try {
-      applyTrip(await apiFetch<TripView>(`/api/trips/rides/${encodeURIComponent(tripId)}/cancel`, { method: "POST" }));
+      applyTrip(await api<TripView>(`/api/trips/rides/${encodeURIComponent(tripId)}/cancel`, { method: "POST" }));
     } catch (err) {
       console.warn("cancel:", err);
       const current = err instanceof ApiError ? (err.body as { trip?: TripView } | undefined)?.trip : undefined;
@@ -190,7 +192,7 @@ function Ride() {
       }
       throw new Error("We couldn't cancel your ride. Try again.", { cause: err });
     }
-  }, [tripId, applyTrip]);
+  }, [tripId, applyTrip, api]);
 
   const preview: Preview = route.status === "ready" ? { status: "ready", distanceMeters: route.route.distanceMeters } : route;
 

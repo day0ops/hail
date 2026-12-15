@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTokenProvider } from "../api/client";
+import { queryWrapper } from "../test/query";
 import { QuotePanel } from "./QuotePanel";
 import type { TripView } from "./types";
 
@@ -47,19 +47,19 @@ beforeEach(() => {
   vi.spyOn(performance, "now").mockImplementation(() => Date.now());
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  setTokenProvider(() => Promise.resolve("tok"));
 });
 
 afterEach(() => {
   fetchMock.mockReset();
-  setTokenProvider(undefined);
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 async function mount(onTrip = vi.fn()) {
-  render(<QuotePanel pickup={pickup} dropoff={dropoff} distanceMeters={9200} onTrip={onTrip} onBack={vi.fn()} />);
+  render(<QuotePanel pickup={pickup} dropoff={dropoff} distanceMeters={9200} onTrip={onTrip} onBack={vi.fn()} />, {
+    wrapper: queryWrapper(),
+  });
   await flush();
   return { onTrip, confirm: () => screen.getByRole("button", { name: /confirm ride|requesting/i }) };
 }

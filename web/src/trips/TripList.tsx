@@ -1,6 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useApi } from "../api/ApiScope";
 import { fetchHistoryPage, type HistoryRide } from "../api/history";
 import { formatDuration, formatWhen, tripFare } from "./format";
 import { StatusChips } from "./StatusChips";
@@ -75,9 +76,10 @@ function ListSkeleton() {
  * load from the history cursor as the end of the list nears the viewport.
  */
 export function TripList() {
+  const api = useApi();
   const query = useInfiniteQuery({
     queryKey: HISTORY_KEY,
-    queryFn: ({ pageParam, signal }) => fetchHistoryPage(pageParam, signal),
+    queryFn: ({ pageParam, signal }) => fetchHistoryPage(api, pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor,
     // History grows as rides finish, so a revisit refetches behind the cached pages.

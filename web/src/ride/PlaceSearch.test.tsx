@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTokenProvider } from "../api/client";
 import { queryWrapper } from "../test/query";
 import { PlaceSearch, SEARCH_DEBOUNCE_MS } from "./PlaceSearch";
 
@@ -20,12 +19,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  setTokenProvider(() => Promise.resolve("tok"));
 });
 
 afterEach(() => {
   fetchMock.mockReset();
-  setTokenProvider(undefined);
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();

@@ -1618,6 +1618,256 @@ a.nav__link:hover {
   font-weight: var(--weight-medium);
 }
 
+/* Guest entry (/join, ended session) */
+
+.guest {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background: var(--bg);
+}
+
+.guest__card {
+  width: min(400px, 100%);
+  padding: 30px 28px 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-panel);
+}
+
+:root[data-theme="soft"] .guest__card {
+  border-color: transparent;
+}
+
+.guest__brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 28px;
+  color: var(--brand-color);
+  font-size: 26px;
+  font-weight: var(--weight-black);
+  letter-spacing: -0.8px;
+}
+
+.guest__title {
+  margin-bottom: 8px;
+}
+
+.guest__copy {
+  margin-bottom: 22px;
+}
+
+.guest__alert {
+  margin: -6px 0 16px;
+}
+
+.guest__alert:last-child {
+  margin-bottom: 0;
+}
+
+.guest__btn {
+  width: 100%;
+  min-height: 50px;
+  font-size: var(--text-md);
+}
+
+.btn__spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+/* Presenter pages (/ops) */
+
+.ops {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+}
+
+.ops__inner {
+  width: min(880px, 100%);
+  margin: 0 auto;
+  padding: 36px max(22px, env(safe-area-inset-right)) calc(36px + env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+}
+
+.ops__head {
+  margin-bottom: 22px;
+}
+
+.ops__head .headline {
+  margin-bottom: 6px;
+}
+
+.ops__state {
+  padding: 26px 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-solid);
+}
+
+:root[data-theme="soft"] .ops__state {
+  border-color: transparent;
+  box-shadow: var(--nav-link-shadow);
+}
+
+.ops__state-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+}
+
+.ops__state .actions {
+  margin-top: 18px;
+}
+
+.ops__state .btn {
+  flex: none;
+  padding: 0 20px;
+}
+
+.join-qr {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 32px;
+  align-items: center;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-solid);
+}
+
+:root[data-theme="soft"] .join-qr {
+  border-color: transparent;
+  box-shadow: var(--shadow-panel);
+}
+
+/* Reserved at QR_TARGET_PX (JoinQrPanel.tsx) so any QR version, and the skeleton, take the same box. */
+.join-qr__code-box {
+  display: grid;
+  place-items: center;
+  width: 360px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: #ffffff;
+}
+
+:root[data-theme="soft"] .join-qr__code-box {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.qr {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.join-qr__info {
+  min-width: 0;
+}
+
+.join-qr__code {
+  margin: 6px 0 8px;
+  font-size: 52px;
+  font-weight: var(--weight-black);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  line-height: 1;
+}
+
+.join-qr__url {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.join-qr__warn {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--pending) 14%, transparent);
+  color: var(--pending);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+}
+
+.join-qr__count {
+  margin-top: 22px;
+}
+
+.join-qr__guests {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.join-qr__bar {
+  margin-top: 10px;
+}
+
+.join-qr__actions {
+  margin-top: 22px;
+}
+
+.join-qr__actions .btn {
+  flex: none;
+  padding: 0 20px;
+}
+
+.join-qr--skeleton .join-qr__code-box {
+  background: none;
+}
+
+.join-qr__qr-skeleton {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-card);
+}
+
+@media (max-width: 767px) {
+  .ops__inner {
+    padding: 24px max(14px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+
+  .ops__head .headline {
+    font-size: 24px;
+  }
+
+  .join-qr {
+    grid-template-columns: 1fr;
+    gap: 22px;
+    padding: 20px;
+  }
+
+  .join-qr__code-box {
+    justify-self: center;
+  }
+
+  .join-qr__code {
+    font-size: 40px;
+  }
+}
+
 @media (max-width: 767px) {
   .trips__inner {
     padding: 24px max(14px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
@@ -1688,7 +1938,8 @@ a.nav__link:hover {
   }
 
   .search__spinner,
-  .conn__spinner {
+  .conn__spinner,
+  .btn__spinner {
     animation-duration: 2.4s;
   }
 

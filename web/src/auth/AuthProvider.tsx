@@ -1,13 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { User, UserManager } from "oidc-client-ts";
-import { setTokenProvider } from "../api/client";
+import { ApiScope } from "../api/ApiScope";
 import { loadConfig } from "../config";
+import * as guestSession from "./guestSession";
+import { navigateTo, reloadPage } from "./navigation";
 import { createUserManager, isAuthError, safeReturnTo, toAuthUser, type AuthUser } from "./oidc";
 
-type Status = "loading" | "anonymous" | "authenticated" | "error";
+/** "ended" only happens in guest mode, after the server ended the guest session. */
+type Status = "loading" | "anonymous" | "authenticated" | "ended" | "error";
+
+/** Regular riders sign in through Keycloak (oidc); audience guests use tokens injected by join. */
+export type AuthMode = "oidc" | "guest";
 
 /** What useAuth returns. */
 export interface AuthContextValue {
+  mode: AuthMode;
   status: Status;
   /** True while the access token is expired and renewal keeps failing transiently. */
   renewing: boolean;
@@ -15,12 +22,15 @@ export interface AuthContextValue {
   /** Current access token; refresh forces a renewal, for when the server rejected the cached one. */
   accessToken: (opts?: { refresh?: boolean }) => Promise<string>;
   login: (returnTo?: string) => Promise<void>;
+  /** Signs a regular rider out of Keycloak. A guest leaves: back to /ride as the Keycloak user if there is one, else to /join. */
   logout: () => Promise<void>;
   /** Finishes the redirect from Keycloak and resolves to the route to return to. */
   completeLogin: () => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+const OidcViewContext = createContext<AuthContextValue | null>(null);
 
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
@@ -35,18 +45,26 @@ function currentRoute(): string {
 let callbackExchange: Promise<User | undefined> | undefined;
 
 /**
- * Owns the rider's OIDC session: loads it from storage, renews it with the
- * refresh token (one renewal at a time, retried with backoff on transient
- * failures) and registers `accessToken` as apiFetch's token provider. Only an
- * auth error with an expired token sends the rider back to Keycloak.
+ * Owns the rider's sessions. The OIDC session is loaded from storage and
+ * renewed with the refresh token (one renewal at a time, retried with backoff
+ * on transient failures); only an auth error with an expired token sends the
+ * rider back to Keycloak. A guest session (guestSession) can coexist with it.
+ * Children see the rider view (a stored guest first) through useAuth and
+ * useApi; AuthSurface selects the OIDC-only view for a subtree.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<Status>("loading");
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [oidcStatus, setStatus] = useState<Status>("loading");
+  const [oidcUser, setUser] = useState<AuthUser | null>(null);
+  const [guest, setGuest] = useState(guestSession.load);
   const [renewing, setRenewing] = useState(false);
   const managerRef = useRef<UserManager | null>(null);
   const redirecting = useRef(false);
   const renewInflight = useRef<Promise<User | null> | null>(null);
+  const [oidcSettled] = useState(() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => (resolve = r));
+    return { promise, resolve };
+  });
 
   // One refresh at a time: concurrent callers share it, because a second
   // refresh with the same refresh token can be rejected and log the rider out.
@@ -136,6 +154,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch((err: unknown) => {
         console.error("auth: init failed", err);
         if (!cancelled) setStatus("error");
+      })
+      .finally(() => {
+        if (!cancelled) oidcSettled.resolve();
       });
 
     return () => {
@@ -150,9 +171,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (managerRef.current === manager) managerRef.current = null;
       }
     };
-  }, [login, renewSession]);
+  }, [login, renewSession, oidcSettled]);
 
-  const accessToken = useCallback(async (opts?: { refresh?: boolean }) => {
+  useEffect(() => guestSession.subscribe(() => setGuest(guestSession.load())), []);
+
+  const oidcAccessToken = useCallback(async (opts?: { refresh?: boolean }) => {
     const manager = managerRef.current;
     if (!manager) throw new Error("auth: not initialised");
     const current = await manager.getUser();
@@ -169,12 +192,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     throw new Error("auth: no session");
   }, [login, renewSession]);
 
-  useEffect(() => {
-    setTokenProvider(accessToken);
-    return () => setTokenProvider(undefined);
-  }, [accessToken]);
+  // Decided per call so the callback stays stable across a join or a leave.
+  const riderAccessToken = useCallback(
+    (opts?: { refresh?: boolean }) => (guestSession.load() ? guestSession.accessToken(opts) : oidcAccessToken(opts)),
+    [oidcAccessToken],
+  );
 
-  const logout = useCallback(async () => {
+  const oidcLogout = useCallback(async () => {
     const manager = managerRef.current;
     if (!manager) return;
     // signoutRedirect drops the stored user first; without this, RequireAuth
@@ -188,6 +212,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const leave = useCallback(async () => {
+    const leaving = guestSession.load();
+    if (!leaving) return;
+    // Decide only once the stored Keycloak session (if any) has loaded.
+    await oidcSettled.promise;
+    const signedIn = (await managerRef.current?.getUser()) != null;
+    // Blocks RequireAuth's login() while the page navigates away.
+    if (!signedIn) redirecting.current = true;
+    guestSession.clear();
+    // A full load resets the stream and query cache for the next identity.
+    navigateTo(signedIn ? "/ride" : guestSession.joinPath(leaving.code));
+  }, [oidcSettled]);
+
   const completeLogin = useCallback(async () => {
     const manager = managerRef.current;
     if (!manager) throw new Error("auth: not initialised");
@@ -200,11 +237,84 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const value = useMemo(
-    () => ({ status, renewing, user, accessToken, login, logout, completeLogin }),
-    [status, renewing, user, accessToken, login, logout, completeLogin],
+  const oidc = useMemo<AuthContextValue>(
+    () => ({
+      mode: "oidc",
+      status: oidcStatus,
+      renewing,
+      user: oidcUser,
+      accessToken: oidcAccessToken,
+      login,
+      logout: oidcLogout,
+      completeLogin,
+    }),
+    [oidcStatus, renewing, oidcUser, oidcAccessToken, login, oidcLogout, completeLogin],
   );
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+
+  const rider = useMemo<AuthContextValue>(() => {
+    if (!guest) return { ...oidc, accessToken: riderAccessToken };
+    return {
+      mode: "guest",
+      status: guest.ended ? "ended" : "authenticated",
+      renewing: false,
+      user: guest.ended ? null : { ...guest.guest, roles: [] },
+      accessToken: riderAccessToken,
+      login,
+      logout: leave,
+      completeLogin,
+    };
+  }, [guest, oidc, riderAccessToken, login, leave, completeLogin]);
+
+  return (
+    <OidcViewContext.Provider value={oidc}>
+      <AuthView value={rider}>{children}</AuthView>
+    </OidcViewContext.Provider>
+  );
+}
+
+/** Provides one auth view to useAuth, and an ApiFetch bound to that view's token to useApi. */
+function AuthView({ value, children }: { value: AuthContextValue; children: ReactNode }) {
+  return (
+    <AuthContext.Provider value={value}>
+      <ApiScope token={value.accessToken}>{children}</ApiScope>
+    </AuthContext.Provider>
+  );
+}
+
+const ENDED = "ended";
+
+/** Who the rider view is for: a live guest's id, "ended", or null for the Keycloak user. */
+function riderIdentity(record: guestSession.GuestRecord | null): string | null {
+  if (!record) return null;
+  return record.ended ? ENDED : record.guest.id;
+}
+
+/**
+ * Selects the session its subtree sees through useAuth and useApi. With
+ * `oidcOnly` it is the Keycloak session alone and any stored guest is
+ * ignored; the root uses it for /ops/* and /callback. Otherwise it is the
+ * rider view, and when another tab changes who that is (a guest joins, leaves
+ * or is replaced) the page reloads, so a stream, cache or request never mixes
+ * two identities. Token refreshes and a session ending do not reload.
+ */
+export function AuthSurface({ oidcOnly, children }: { oidcOnly: boolean; children: ReactNode }) {
+  const oidc = useContext(OidcViewContext);
+  const rider = useContext(AuthContext);
+  if (!oidc || !rider) throw new Error("AuthSurface must be used inside AuthProvider");
+
+  useEffect(() => {
+    if (oidcOnly) return;
+    let seen = riderIdentity(guestSession.load());
+    return guestSession.subscribe((external) => {
+      const next = riderIdentity(guestSession.load());
+      const changed = next !== seen && next !== ENDED;
+      seen = next;
+      if (external && changed) reloadPage();
+    });
+  }, [oidcOnly]);
+
+  // Always the same element, so a navigation that flips `oidcOnly` never remounts the subtree.
+  return <AuthView value={oidcOnly ? oidc : rider}>{children}</AuthView>;
 }
 
 /** The session state and actions from AuthProvider; throws outside it. */

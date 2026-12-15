@@ -2,6 +2,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ThemeProvider } from "../theme/ThemeProvider";
+import { parseSearch, stringifySearch } from "../searchParams";
 import { queryWrapper } from "./query";
 
 /**
@@ -14,6 +15,8 @@ export function renderRoutes(initial: string, routes: { path: string; component:
   const router = createRouter({
     routeTree: root.addChildren(children),
     history: createMemoryHistory({ initialEntries: [initial] }),
+    parseSearch,
+    stringifySearch,
   });
   const Wrapper = queryWrapper();
   render(

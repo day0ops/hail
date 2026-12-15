@@ -1,5 +1,5 @@
 import type { LineString } from "geojson";
-import { ApiError, apiFetch } from "../api/client";
+import { ApiError, type ApiFetch } from "../api/client";
 import type { LngLat } from "./interpolate";
 
 export interface Route {
@@ -31,10 +31,10 @@ export function parseRoute(body: OSRMResponse): Route {
 }
 
 /** Fetches the driving route between two points through the authenticated /api/route proxy; signal cancels it. */
-export async function fetchRoute(from: LngLat, to: LngLat, signal?: AbortSignal): Promise<Route> {
+export async function fetchRoute(api: ApiFetch, from: LngLat, to: LngLat, signal?: AbortSignal): Promise<Route> {
   const coords = `${from.lng},${from.lat};${to.lng},${to.lat}`;
   try {
-    const body = await apiFetch<OSRMResponse>(
+    const body = await api<OSRMResponse>(
       `/api/route/route/v1/driving/${coords}?overview=full&geometries=geojson`,
       { signal },
     );

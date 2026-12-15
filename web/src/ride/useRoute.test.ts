@@ -1,6 +1,5 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTokenProvider } from "../api/client";
 import { queryWrapper } from "../test/query";
 import { useRoute } from "./useRoute";
 
@@ -22,12 +21,10 @@ const osrm = (distance: number) => ({
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  setTokenProvider(() => Promise.resolve("tok"));
 });
 
 afterEach(() => {
   fetchMock.mockReset();
-  setTokenProvider(undefined);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

@@ -1,6 +1,7 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
-import { apiFetch } from "../api/client";
+import { useApi } from "../api/ApiScope";
+import type { ApiFetch } from "../api/client";
 import type { LngLat } from "../map/interpolate";
 import { formatDistance, haversineMeters } from "./countdown";
 import { categoryLabel } from "./format";
@@ -38,14 +39,14 @@ function searchInput(q: string, near: LngLat | undefined): SearchInput {
   return { q: q.slice(0, 100), lat: near?.lat.toFixed(5), lng: near?.lng.toFixed(5) };
 }
 
-async function searchPlaces({ q, lat, lng }: SearchInput, signal: AbortSignal): Promise<PlaceResult[]> {
+async function searchPlaces(api: ApiFetch, { q, lat, lng }: SearchInput, signal: AbortSignal): Promise<PlaceResult[]> {
   const params = new URLSearchParams({ q, limit: "8" });
   if (lat && lng) {
     params.set("lat", lat);
     params.set("lng", lng);
   }
   try {
-    const body = await apiFetch<{ results: PlaceResult[] }>(`/api/places/search?${params}`, { signal });
+    const body = await api<{ results: PlaceResult[] }>(`/api/places/search?${params}`, { signal });
     return dedupe(body.results);
   } catch (err) {
     if (!signal.aborted) console.warn("place search:", err);
@@ -102,9 +103,10 @@ export function PlaceSearch({ label, placeholder, value, onSelect, onFocus, near
   // Until typing settles, the previous query's results stay.
   const enabled = searching && debounced !== "";
   const input = searchInput(debounced, near);
+  const api = useApi();
   const search = useQuery({
     queryKey: ["places", "search", input],
-    queryFn: enabled ? ({ signal }) => searchPlaces(input, signal) : skipToken,
+    queryFn: enabled ? ({ signal }) => searchPlaces(api, input, signal) : skipToken,
   });
   const status: Status = !enabled ? "idle" : search.isPending ? "loading" : search.isError ? "error" : "done";
   const results = (enabled && search.data) || [];

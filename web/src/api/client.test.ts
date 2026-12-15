@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, apiFetch, setTokenProvider } from "./client";
+import { ApiError, createApiFetch, type ApiFetch } from "./client";
 
 const fetchMock = vi.fn<typeof fetch>();
 
+let apiFetch: ApiFetch;
+
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
-  setTokenProvider(() => Promise.resolve("tok-123"));
+  apiFetch = createApiFetch(() => Promise.resolve("tok-123"));
 });
 
 afterEach(() => {
   fetchMock.mockReset();
   vi.unstubAllGlobals();
-  setTokenProvider(undefined);
 });
 
 function json(body: unknown, status = 200): Response {
@@ -68,7 +69,7 @@ describe("apiFetch", () => {
 
   it("retries a 401 once with a renewed token", async () => {
     const provider = vi.fn((opts?: { refresh?: boolean }) => Promise.resolve(opts?.refresh ? "tok-new" : "tok-old"));
-    setTokenProvider(provider);
+    apiFetch = createApiFetch(provider);
     fetchMock.mockResolvedValueOnce(new Response("", { status: 401 })).mockResolvedValueOnce(json({ ok: true }));
 
     await expect(apiFetch("/api/trips")).resolves.toEqual({ ok: true });

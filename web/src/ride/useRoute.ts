@@ -1,6 +1,8 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { LngLat } from "../map/interpolate";
+import { useApi } from "../api/ApiScope";
+import type { ApiFetch } from "../api/client";
 import { fetchRoute, NoRouteError, type Route } from "../map/route";
 import { haversineMeters } from "./countdown";
 
@@ -18,9 +20,9 @@ const IDLE: RouteState = { status: "idle" };
 const LOADING: RouteState = { status: "loading" };
 const SAME_PLACE: RouteState = { status: "error", message: "Pickup and drop-off are the same place." };
 
-async function loadRoute(from: LngLat, to: LngLat, signal: AbortSignal): Promise<Route> {
+async function loadRoute(api: ApiFetch, from: LngLat, to: LngLat, signal: AbortSignal): Promise<Route> {
   try {
-    return await fetchRoute(from, to, signal);
+    return await fetchRoute(api, from, to, signal);
   } catch (err) {
     if (!signal.aborted) console.warn("route:", err);
     throw err;
@@ -31,9 +33,10 @@ async function loadRoute(from: LngLat, to: LngLat, signal: AbortSignal): Promise
 export function useRoute(from: LngLat | null | undefined, to: LngLat | null | undefined): RouteState {
   const tooClose = !!from && !!to && haversineMeters(from, to) < SAME_PLACE_M;
   const pair = from && to && !tooClose ? { from, to } : null;
+  const api = useApi();
   const query = useQuery({
     queryKey: ["route", from?.lng, from?.lat, to?.lng, to?.lat],
-    queryFn: pair ? ({ signal }) => loadRoute(pair.from, pair.to, signal) : skipToken,
+    queryFn: pair ? ({ signal }) => loadRoute(api, pair.from, pair.to, signal) : skipToken,
   });
 
   const { data, error } = query;

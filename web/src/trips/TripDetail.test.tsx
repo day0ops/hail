@@ -3,7 +3,6 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTokenProvider } from "../api/client";
 import type { HistoryRide } from "../api/history";
 import { renderRoutes } from "../test/router";
 import { historyRide, json } from "./fixtures";
@@ -65,12 +64,10 @@ beforeEach(() => {
     },
   );
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  setTokenProvider(() => Promise.resolve("tok"));
 });
 
 afterEach(() => {
   fetchMock.mockReset();
-  setTokenProvider(undefined);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

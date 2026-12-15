@@ -2,10 +2,11 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { routeTree } from "./routeTree.gen";
+import { parseSearch, stringifySearch } from "./searchParams";
 import "./styles.css";
 
 // Restores the trips list (data-scroll-restoration-id) when coming back from a ride.
-const router = createRouter({ routeTree, scrollRestoration: true });
+const router = createRouter({ routeTree, scrollRestoration: true, parseSearch, stringifySearch });
 
 declare module "@tanstack/react-router" {
   interface Register {

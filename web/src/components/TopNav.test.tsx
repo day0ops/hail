@@ -13,9 +13,10 @@ import { TopNav } from "./TopNav";
 
 const logout = vi.fn();
 let user: { id: string; name: string; tier: string; roles: string[] } | null;
+let mode: "oidc" | "guest";
 
 vi.mock("../auth/AuthProvider", () => ({
-  useAuth: () => ({ user, logout }),
+  useAuth: () => ({ user, mode, logout }),
 }));
 
 
@@ -39,6 +40,7 @@ async function renderNav(path = "/ride") {
 beforeEach(() => {
   logout.mockReset();
   user = { id: "u1", name: "demo-rider-1", tier: "beta", roles: ["rider"] };
+  mode = "oidc";
   localStorage.setItem("hail.theme", "soft");
 });
 
@@ -76,6 +78,21 @@ describe("TopNav", () => {
     expect(screen.getByText("demo-rider-1")).toBeInTheDocument();
     expect(screen.getByText("beta")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("menuitem", { name: "Log out" }));
+
+    expect(logout).toHaveBeenCalledOnce();
+  });
+
+  it("shows a guest as G with a Leave action", async () => {
+    mode = "guest";
+    user = { id: "g1", name: "Guest 7F3A", tier: "standard", roles: [] };
+    await renderNav();
+
+    const avatar = screen.getByRole("button", { name: "Account menu" });
+    expect(avatar).toHaveTextContent(/^G$/);
+    await userEvent.click(avatar);
+    expect(screen.getByText("Guest 7F3A")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Log out" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Leave" }));
 
     expect(logout).toHaveBeenCalledOnce();
   });
