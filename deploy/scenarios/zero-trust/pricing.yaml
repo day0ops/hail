@@ -1,0 +1,49 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-pricing-l4
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app: pricing
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+    - from:
+        - source:
+            principals:
+              - {{ .PrometheusPrincipal }}
+      to:
+        - operation:
+            ports: ["9102"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-pricing
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: pricing
+    - kind: Service
+      group: ""
+      name: pricing-v1
+    - kind: Service
+      group: ""
+      name: pricing-v2
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service

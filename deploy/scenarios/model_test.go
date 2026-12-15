@@ -67,12 +67,12 @@ func TestLoadRejectsFloodAction(t *testing.T) {
 	wantLoadError(t, "flood-action", `unknown action "flood-on"`)
 }
 
-func TestRenderSubstitutesNamespaces(t *testing.T) {
+func TestRenderSubstitutesVars(t *testing.T) {
 	list, err := loadCase(t, "valid")
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	v := scenarios.Vars{AppNamespace: "app-ns", InfraNamespace: "infra-ns"}
+	v := scenarios.Vars{AppNamespace: "app-ns", InfraNamespace: "infra-ns", PrometheusPrincipal: "cluster.local/ns/obs/sa/prom"}
 	objs, err := list[0].Render(1, v)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -91,8 +91,10 @@ func TestRenderSubstitutesNamespaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Manifests: %v", err)
 	}
-	if !strings.Contains(text, "cluster.local/ns/app-ns/sa/ingress") {
-		t.Fatalf("Manifests: principal not substituted:\n%s", text)
+	for _, want := range []string{"cluster.local/ns/app-ns/sa/ingress", "cluster.local/ns/obs/sa/prom"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("Manifests: principal %s not substituted:\n%s", want, text)
+		}
 	}
 	if _, err := list[0].Render(3, v); err == nil {
 		t.Fatal("Render(3): want out-of-range error")
@@ -108,7 +110,7 @@ func TestEmbeddedScenariosLoad(t *testing.T) {
 	for _, s := range list {
 		names = append(names, s.Name)
 	}
-	want := "dispatch-mirror,egress-control,fault-injection,identity-routing,pricing-canary,replay,resilience"
+	want := "dispatch-mirror,egress-control,fault-injection,identity-routing,pricing-canary,replay,resilience,zero-trust"
 	if got := strings.Join(names, ","); got != want {
 		t.Fatalf("Load(FS): got %s, want %s", got, want)
 	}

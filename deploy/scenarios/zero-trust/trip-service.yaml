@@ -1,0 +1,62 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-trip-service-l4
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app: trip-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+    - from:
+        - source:
+            principals:
+              - {{ .PrometheusPrincipal }}
+      to:
+        - operation:
+            ports: ["9102"]
+---
+# Spec 6.5 caller restrictions: riders only through kgateway, assignment
+# only from dispatch, the trip lifecycle only from driver-simulator.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-trip-service
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: trip-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+      to:
+        - operation:
+            paths: ["/quotes", "/rides", "/rides/{*}/cancel"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/dispatch
+      to:
+        - operation:
+            paths: ["/rides/{*}/assign", "/rides/{*}/no-driver"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/driver-simulator
+      to:
+        - operation:
+            paths: ["/rides/{*}/arrive", "/rides/{*}/start", "/rides/{*}/complete"]

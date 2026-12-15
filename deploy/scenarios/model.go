@@ -66,10 +66,13 @@ type Step struct {
 	Verify []string `json:"verify,omitempty"`
 }
 
-// Vars are the namespaces manifests reference as template fields, e.g.
-// {{ .AppNamespace }}.
+// Vars are the namespaces and identities manifests reference as template
+// fields, e.g. {{ .AppNamespace }}.
 type Vars struct {
 	AppNamespace, InfraNamespace, EgressNamespace, ExternalNamespace string
+	// PrometheusPrincipal is the SPIFFE principal of the Prometheus server
+	// that scrapes the services' metrics port.
+	PrometheusPrincipal string
 }
 
 // spec is the scenario.yaml document.
@@ -83,10 +86,11 @@ type spec struct {
 // validationVars renders manifests during Load, where only names and labels
 // are checked.
 var validationVars = Vars{
-	AppNamespace:      "app",
-	InfraNamespace:    "infra",
-	EgressNamespace:   "egress",
-	ExternalNamespace: "external",
+	AppNamespace:        "app",
+	InfraNamespace:      "infra",
+	EgressNamespace:     "egress",
+	ExternalNamespace:   "external",
+	PrometheusPrincipal: "cluster.local/ns/observability/sa/prometheus",
 }
 
 // Load reads every top-level folder of fsys as a scenario, in name order,

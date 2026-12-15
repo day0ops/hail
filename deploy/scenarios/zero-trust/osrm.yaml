@@ -1,0 +1,25 @@
+# The OSRM_URL callers, plus kgateway for the riders' /api/route.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-osrm
+  namespace: {{ .InfraNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app: osrm
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/matching-v1
+              - cluster.local/ns/{{ .AppNamespace }}/sa/matching-v2
+              - cluster.local/ns/{{ .AppNamespace }}/sa/driver-simulator
+              - cluster.local/ns/{{ .AppNamespace }}/sa/places
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+      to:
+        - operation:
+            ports: ["5000"]

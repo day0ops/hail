@@ -1,0 +1,32 @@
+title: Zero-trust lock-down
+evidence: probes
+steps:
+  - label: Attack (open)
+    action: rogue-probe
+    probes: [history-forge, trip-complete, nats-dump]
+  - label: Lock down
+    apply:
+      - mtls.yaml
+      - waypoint.yaml
+      - trip-service.yaml
+      - query-service.yaml
+      - pricing.yaml
+      - matching.yaml
+      - dispatch.yaml
+      - history-service.yaml
+      - join.yaml
+      - payment.yaml
+      - driver-simulator.yaml
+      - web.yaml
+      - rider-simulator.yaml
+      - no-callers.yaml
+      - places.yaml
+      - nats.yaml
+      - postgres.yaml
+      - osrm.yaml
+      - keycloak.yaml
+      - tiles.yaml
+    verify: [history-forge, trip-complete, nats-dump]
+  - label: Attack again
+    action: rogue-probe
+    probes: [history-forge, trip-complete, nats-dump]

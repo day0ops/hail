@@ -1,0 +1,61 @@
+# ops-api toggles chaos on one pod by its IP, which bypasses the waypoint.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-matching-l4
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app: matching
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+    - from:
+        - source:
+            principals:
+              - {{ .PrometheusPrincipal }}
+      to:
+        - operation:
+            ports: ["9102"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+      to:
+        - operation:
+            ports: ["9090"]
+---
+# Only the match API: the chaos toggle on the admin port is ops-api's alone.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-matching
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: matching
+    - kind: Service
+      group: ""
+      name: matching-v1
+    - kind: Service
+      group: ""
+      name: matching-v2
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/dispatch
+      to:
+        - operation:
+            paths: ["/match"]

@@ -15,7 +15,8 @@ namespaces:
   rogue: rogue
 
 # Identity of the platform's Prometheus server (hack/up.sh installs it),
-# admitted by L4 policies on the scrape port.
+# admitted by L4 policies on the scrape port, including the zero-trust
+# scenario's (ops-api passes it to scenario manifests).
 prometheus:
   principal: cluster.local/ns/observability/sa/prometheus-server
   # The same server for the external namespace's NetworkPolicy, which can't
@@ -299,6 +300,7 @@ services:
       EXTERNAL_NAMESPACE: "{{ .Values.namespaces.external }}"
       PUBLIC_URL: "{{ .Values.keycloak.publicURL }}"
       PROMETHEUS_URL: http://prometheus-server.observability
+      PROMETHEUS_PRINCIPAL: "{{ .Values.prometheus.principal }}"
       JOIN_ADMIN_URL: "http://join.{{ .Release.Namespace }}:9090"
       HISTORY_ADMIN_URL: "http://history-service.{{ .Release.Namespace }}:9090"
       ROGUE_URL: "http://rogue.{{ .Values.namespaces.rogue }}"

@@ -1,0 +1,56 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-history-service-l4
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app: history-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+    - from:
+        - source:
+            principals:
+              - {{ .PrometheusPrincipal }}
+      to:
+        - operation:
+            ports: ["9102"]
+---
+# Guest history deletion (admin port) only from join and ops-api's reset.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-history-service
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: history-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+      to:
+        - operation:
+            paths: ["/rides", "/rides/*"]
+            notPorts: ["9090"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/join
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+      to:
+        - operation:
+            ports: ["9090"]

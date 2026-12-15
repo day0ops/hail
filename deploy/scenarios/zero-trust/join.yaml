@@ -1,0 +1,29 @@
+# join's L4 policy is the chart's join-l4.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-join
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: join
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+      to:
+        - operation:
+            notPorts: ["9090"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+      to:
+        - operation:
+            ports: ["9090"]

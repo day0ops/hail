@@ -1,0 +1,23 @@
+# The ingress keeps PERMISSIVE through the chart-owned PeerAuthentication
+# ingress (gateway.yaml).
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: scn-zero-trust-strict
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: scn-zero-trust-strict
+  namespace: {{ .InfraNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  mtls:
+    mode: STRICT

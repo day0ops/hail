@@ -1,0 +1,39 @@
+# Client port for every app identity that sets NATS_URL. The cluster and
+# monitoring ports admit only the NATS servers; nothing scrapes them.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-nats
+  namespace: {{ .InfraNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nats
+      app.kubernetes.io/component: nats
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+              - cluster.local/ns/{{ .AppNamespace }}/sa/query-service
+              - cluster.local/ns/{{ .AppNamespace }}/sa/matching-v1
+              - cluster.local/ns/{{ .AppNamespace }}/sa/matching-v2
+              - cluster.local/ns/{{ .AppNamespace }}/sa/dispatch
+              - cluster.local/ns/{{ .AppNamespace }}/sa/history-service
+              - cluster.local/ns/{{ .AppNamespace }}/sa/join
+              - cluster.local/ns/{{ .AppNamespace }}/sa/payment
+              - cluster.local/ns/{{ .AppNamespace }}/sa/driver-simulator
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+      to:
+        - operation:
+            ports: ["4222"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .InfraNamespace }}/sa/nats
+      to:
+        - operation:
+            ports: ["6222", "8222"]

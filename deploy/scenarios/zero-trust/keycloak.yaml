@@ -1,0 +1,32 @@
+# kgateway serves /auth and fetches the JWKS; join manages guests; ops-api
+# checks the JWKS in preflight. Keycloak pods form an Infinispan cluster
+# (JGroups and its failure detection port) during every rolling update.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-keycloak
+  namespace: {{ .InfraNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app: keycloak
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+              - cluster.local/ns/{{ .AppNamespace }}/sa/join
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+      to:
+        - operation:
+            ports: ["8080"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .InfraNamespace }}/sa/keycloak
+      to:
+        - operation:
+            ports: ["7800", "57800"]

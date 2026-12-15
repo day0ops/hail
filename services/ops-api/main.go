@@ -53,10 +53,11 @@ func main() {
 	promURL := requireEnv("PROMETHEUS_URL")
 	rogueURL := requireEnv("ROGUE_URL")
 	vars := scenarios.Vars{
-		AppNamespace:      requireEnv("APP_NAMESPACE"),
-		InfraNamespace:    requireEnv("INFRA_NAMESPACE"),
-		EgressNamespace:   requireEnv("EGRESS_NAMESPACE"),
-		ExternalNamespace: requireEnv("EXTERNAL_NAMESPACE"),
+		AppNamespace:        requireEnv("APP_NAMESPACE"),
+		InfraNamespace:      requireEnv("INFRA_NAMESPACE"),
+		EgressNamespace:     requireEnv("EGRESS_NAMESPACE"),
+		ExternalNamespace:   requireEnv("EXTERNAL_NAMESPACE"),
+		PrometheusPrincipal: requireEnv("PROMETHEUS_PRINCIPAL"),
 	}
 	port := os.Getenv("PORT")
 	if port == "" {

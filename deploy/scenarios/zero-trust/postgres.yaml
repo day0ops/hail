@@ -1,0 +1,22 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-postgres
+  namespace: {{ .InfraNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  selector:
+    matchLabels:
+      app: postgres
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/history-service
+              - cluster.local/ns/{{ .InfraNamespace }}/sa/keycloak
+              - cluster.local/ns/{{ .InfraNamespace }}/sa/history-db-init
+      to:
+        - operation:
+            ports: ["5432"]

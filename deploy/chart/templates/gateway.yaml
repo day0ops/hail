@@ -31,3 +31,19 @@ spec:
     - name: http
       port: 80
       protocol: HTTP
+---
+# Chart-owned so no zero-trust apply or revert ordering opens a STRICT
+# window that would cut off the ingress's plaintext browser traffic.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: ingress
+  mtls:
+    mode: PERMISSIVE

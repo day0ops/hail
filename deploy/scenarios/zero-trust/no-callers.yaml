@@ -1,0 +1,23 @@
+# No rules denies all: nothing calls these through the waypoint.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-no-callers
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: dispatch
+    - kind: Service
+      group: ""
+      name: payment
+    - kind: Service
+      group: ""
+      name: driver-simulator
+    - kind: Service
+      group: ""
+      name: rider-simulator
+  action: ALLOW

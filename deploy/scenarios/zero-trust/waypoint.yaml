@@ -1,0 +1,40 @@
+# Rider headers are trusted only from kgateway and from trip-service, which
+# forwards them to pricing.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: scn-zero-trust-forged-rider
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: zero-trust
+spec:
+  targetRefs:
+    - kind: Gateway
+      group: gateway.networking.k8s.io
+      name: waypoint
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+      when:
+        - key: request.headers[x-rider-id]
+          values: ["*"]
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+      when:
+        - key: request.headers[x-rider-tier]
+          values: ["*"]
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+      when:
+        - key: request.headers[x-rider-guest]
+          values: ["*"]
