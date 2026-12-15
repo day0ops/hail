@@ -1,10 +1,11 @@
 # Spec 7.1 baseline: ops paths are reachable only through kgateway, which
-# enforces the ops role, except that ops-api rotates the join code on join's
-# admin port for end session. Enforced by the waypoint only: join-l4 also
-# blocks direct pod-IP calls to join, while query-service has no L4 policy
-# until the lock-down task adds one.
+# enforces the ops role. Join's admin port is left to baseline-join-admin
+# below, where ops-api rotates the join code for end session. Enforced by
+# the waypoint only: join-l4 also blocks direct pod-IP calls to join, while
+# query-service has no L4 policy until the lock-down task adds one.
 {{- $ingress := printf "cluster.local/ns/%s/sa/ingress" .Release.Namespace }}
-{{- $opsPaths := list "/code" "/code/*" "/ops" "/ops/*" }}
+{{- $opsAPI := printf "cluster.local/ns/%s/sa/ops-api" .Release.Namespace }}
+{{- $join := printf "cluster.local/ns/%s/sa/join" .Release.Namespace }}
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -29,13 +30,79 @@ spec:
       to:
         - operation:
             notPorts: ["9090"]
-            paths: {{ $opsPaths | toJson }}
+            paths: ["/code", "/code/*", "/ops", "/ops/*"]
+---
+# The admin ports, which no route exposes, admit only their callers even
+# while the demo is open: one DELETE /guests would end every guest's
+# session. join's admin port serves ops-api (end session); history-service's
+# serves join (guest expiry and self-delete) and ops-api (reset, preflight).
+# Enforced by the waypoint; join-l4 and history-service-l4-admin stop direct
+# pod-IP calls from skipping it.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: baseline-join-admin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: join
+  action: DENY
+  rules:
     - from:
         - source:
             notPrincipals:
-              - {{ $ingress }}
-              - cluster.local/ns/{{ .Release.Namespace }}/sa/ops-api
+              - {{ $opsAPI }}
       to:
         - operation:
             ports: ["9090"]
-            paths: {{ $opsPaths | toJson }}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: baseline-history-admin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: history-service
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notPrincipals:
+              - {{ $opsAPI }}
+              - {{ $join }}
+      to:
+        - operation:
+            ports: ["9090"]
+---
+# A direct pod-IP call skips the waypoint and so baseline-history-admin:
+# ztunnel admits only the waypoint on the admin port. Other ports, such as
+# Prometheus's 9102, are untouched.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: history-service-l4-admin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  selector:
+    matchLabels:
+      app: history-service
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/{{ .Release.Namespace }}/sa/waypoint
+      to:
+        - operation:
+            ports: ["9090"]
