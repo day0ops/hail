@@ -1,0 +1,23 @@
+# Spec 7.2 fault injection: a 12 s delay pushes time to match past the
+# rider app's 10 s "still searching" threshold.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: scn-fault-injection-vs
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: fault-injection
+spec:
+  hosts:
+    - matching.{{ .AppNamespace }}.svc.cluster.local
+  http:
+    - fault:
+        delay:
+          percentage:
+            value: 100
+          fixedDelay: 12s
+      route:
+        - destination:
+            host: matching.{{ .AppNamespace }}.svc.cluster.local
+            port:
+              number: 80

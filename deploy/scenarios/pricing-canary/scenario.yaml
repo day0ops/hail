@@ -1,0 +1,12 @@
+title: Pricing canary
+evidence: quotes
+excludes: [identity-routing]
+steps:
+  - label: "0%"
+    apply: [route-0.yaml]
+  - label: "20%"
+    apply: [route-20.yaml]
+  - label: "50%"
+    apply: [route-50.yaml]
+  - label: "100%"
+    apply: [route-100.yaml]

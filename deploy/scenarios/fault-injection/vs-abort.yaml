@@ -1,0 +1,23 @@
+# Spec 7.2 fault injection at the waypoint. A VirtualService is ignored
+# while an HTTPRoute is attached to the same host, hence the exclusions.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: scn-fault-injection-vs
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: fault-injection
+spec:
+  hosts:
+    - matching.{{ .AppNamespace }}.svc.cluster.local
+  http:
+    - fault:
+        abort:
+          percentage:
+            value: 100
+          httpStatus: 503
+      route:
+        - destination:
+            host: matching.{{ .AppNamespace }}.svc.cluster.local
+            port:
+              number: 80

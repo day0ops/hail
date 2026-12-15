@@ -1,0 +1,41 @@
+# Spec 7.2 resilience: retries hide the broken replica's 503s and stalls,
+# and outlier detection ejects it. A VirtualService, not an HTTPRoute: a
+# per-try timeout is retried only on 5xx or reset, which Istio's
+# translation of the HTTPRoute retry omits, so stalls would reach dispatch
+# as 504s.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: scn-resilience-retries
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: resilience
+spec:
+  hosts:
+    - matching.{{ .AppNamespace }}.svc.cluster.local
+  http:
+    - route:
+        - destination:
+            host: matching-v1.{{ .AppNamespace }}.svc.cluster.local
+            port:
+              number: 80
+      retries:
+        attempts: 3
+        perTryTimeout: 1s
+        retryOn: 5xx,reset
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: scn-resilience-outlier
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: resilience
+spec:
+  host: matching-v1.{{ .AppNamespace }}.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50

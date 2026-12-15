@@ -1,0 +1,6 @@
+title: Dispatch mirror
+evidence: mirror
+excludes: [fault-injection, resilience]
+steps:
+  - label: Shadow v2 matcher
+    apply: [route.yaml]

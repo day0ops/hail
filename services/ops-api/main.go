@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/day0ops/hail/services/ops-api/internal/evidence"
 	"github.com/day0ops/hail/services/ops-api/internal/feed"
 	"github.com/day0ops/hail/services/ops-api/internal/kube"
+	"github.com/day0ops/hail/services/ops-api/internal/marker"
 	"github.com/day0ops/hail/services/ops-api/internal/prom"
 )
 
@@ -32,6 +34,18 @@ func requireEnv(name string) string {
 		log.Fatalf("ops-api: %s is required", name)
 	}
 	return v
+}
+
+// chaosScenarios names the scenarios with a chaos-on step, whose broken pod
+// the chaos reconcile loop keeps broken.
+func chaosScenarios(list []scenarios.Scenario) []string {
+	var names []string
+	for _, s := range list {
+		if slices.ContainsFunc(s.Steps, func(st scenarios.Step) bool { return st.Action == "chaos-on" }) {
+			names = append(names, s.Name)
+		}
+	}
+	return names
 }
 
 func main() {
@@ -75,12 +89,21 @@ func main() {
 		log.Fatalf("ops-api: open %s: %v", natsx.DriverPositionsBucket, err)
 	}
 
+	chaos := &actions.Chaos{
+		Client:    k,
+		Markers:   marker.Store{Client: k, Namespace: vars.AppNamespace},
+		Toggle:    actions.HTTPToggle{HTTP: httpx.Client(), Port: "9090"},
+		Namespace: vars.AppNamespace,
+	}
 	eng, err := engine.New(k, list, vars, map[string]engine.Action{
 		"kill-query-service": actions.KillQueryService{Client: k, Namespace: vars.AppNamespace},
+		"chaos-on":           actions.ChaosOn{Chaos: chaos},
+		"chaos-off":          actions.ChaosOff{Chaos: chaos},
 	}, evidence.Publisher{JS: js})
 	if err != nil {
 		log.Fatalf("ops-api: %v", err)
 	}
+	go chaos.Run(ctx, chaosScenarios(list))
 
 	hub := feed.New(feed.DefaultHeartbeat)
 	agg := evidence.New(hub)

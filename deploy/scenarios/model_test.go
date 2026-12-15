@@ -2,8 +2,11 @@ package scenarios_test
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/day0ops/hail/deploy/scenarios"
 )
@@ -98,7 +101,61 @@ func TestEmbeddedScenariosLoad(t *testing.T) {
 	for _, s := range list {
 		names = append(names, s.Name)
 	}
-	if !strings.Contains(strings.Join(names, ","), "replay") {
-		t.Fatalf("Load(FS): got %v, want replay among them", names)
+	want := "dispatch-mirror,fault-injection,identity-routing,pricing-canary,replay,resilience"
+	if got := strings.Join(names, ","); got != want {
+		t.Fatalf("Load(FS): got %s, want %s", got, want)
+	}
+}
+
+// TestEmbeddedScenariosOnOneServiceExcludeEachOther checks that scenarios
+// routing the same Service exclude each other: a VirtualService is ignored
+// while an HTTPRoute is attached to its host, and two VirtualServices on
+// one host do not merge predictably.
+func TestEmbeddedScenariosOnOneServiceExcludeEachOther(t *testing.T) {
+	list, err := scenarios.Load(scenarios.FS)
+	if err != nil {
+		t.Fatalf("Load(FS): %v", err)
+	}
+	v := scenarios.Vars{AppNamespace: "app", InfraNamespace: "infra", EgressNamespace: "egress", ExternalNamespace: "external"}
+	services := map[string]map[string]bool{} // scenario -> routed Services
+	for _, s := range list {
+		services[s.Name] = map[string]bool{}
+		for step := range s.Steps {
+			objs, err := s.Render(step+1, v)
+			if err != nil {
+				t.Fatalf("%s step %d: %v", s.Name, step+1, err)
+			}
+			for _, o := range objs {
+				switch o.GetKind() {
+				case "VirtualService":
+					hosts, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "hosts")
+					for _, h := range hosts {
+						services[s.Name][strings.SplitN(h, ".", 2)[0]] = true
+					}
+				case "HTTPRoute":
+					refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "parentRefs")
+					for _, r := range refs {
+						if m, ok := r.(map[string]any); ok && m["kind"] == "Service" {
+							services[s.Name][m["name"].(string)] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, a := range list {
+		for _, b := range list {
+			if a.Name >= b.Name {
+				continue
+			}
+			for svc := range services[a.Name] {
+				if services[b.Name][svc] && !slices.Contains(a.Excludes, b.Name) {
+					t.Errorf("%s and %s both route Service %s but do not exclude each other", a.Name, b.Name, svc)
+				}
+			}
+		}
+	}
+	if !services["resilience"]["matching"] || !services["fault-injection"]["matching"] {
+		t.Fatalf("resilience and fault-injection should both route matching: %v", services)
 	}
 }

@@ -1,0 +1,6 @@
+title: Identity routing
+evidence: quotesByTier
+excludes: [pricing-canary]
+steps:
+  - label: Beta riders to v2
+    apply: [route.yaml]

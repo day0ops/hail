@@ -1,0 +1,26 @@
+# Spec 7.2 identity routing: kgateway sets x-rider-tier from the JWT and
+# trip-service forwards it to pricing, so beta riders get v2 fares.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: scn-identity-routing-route
+  namespace: {{ .AppNamespace }}
+  labels:
+    hail.demo/scenario: identity-routing
+spec:
+  parentRefs:
+    - name: pricing
+      kind: Service
+      group: ""
+      port: 80
+  rules:
+    - matches:
+        - headers:
+            - name: x-rider-tier
+              value: beta
+      backendRefs:
+        - name: pricing-v2
+          port: 80
+    - backendRefs:
+        - name: pricing-v1
+          port: 80

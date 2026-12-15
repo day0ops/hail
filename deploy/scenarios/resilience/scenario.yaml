@@ -1,0 +1,8 @@
+title: Resilience
+evidence: matching
+excludes: [dispatch-mirror, fault-injection]
+steps:
+  - label: Break one replica
+    action: chaos-on
+  - label: Apply retries
+    apply: [retries.yaml]

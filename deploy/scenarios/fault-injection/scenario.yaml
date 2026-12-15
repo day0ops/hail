@@ -1,0 +1,8 @@
+title: Fault injection
+evidence: matching
+excludes: [dispatch-mirror, resilience]
+steps:
+  - label: Inject 100% 503
+    apply: [vs-abort.yaml]
+  - label: Inject 12 s delay
+    apply: [vs-delay.yaml]
