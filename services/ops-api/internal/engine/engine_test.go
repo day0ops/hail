@@ -601,6 +601,118 @@ func TestStepsPublished(t *testing.T) {
 	}
 }
 
+func TestRevertAllRevertsEveryScenario(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(t)
+	ctx := context.Background()
+	for range 2 {
+		if _, err := e.Next(ctx, "canary"); err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+	}
+	stray := &unstructured.Unstructured{}
+	stray.SetAPIVersion("security.istio.io/v1")
+	stray.SetKind("AuthorizationPolicy")
+	stray.SetNamespace("infra")
+	stray.SetName("scn-chaos-by-hand")
+	stray.SetLabels(map[string]string{"hail.demo/scenario": "chaos"})
+	r.fake.Put(stray)
+
+	err := e.Exclusive(ctx, func(rv engine.Reverter) error { return rv.RevertAll(ctx) })
+	if err != nil {
+		t.Fatalf("RevertAll: %v", err)
+	}
+	if left := r.fake.All("hail.demo/scenario"); len(left) != 0 {
+		t.Fatalf("after RevertAll: %v remain", names(left))
+	}
+	if got := currentSteps(t, e); got["canary"] != 0 || got["chaos"] != 0 {
+		t.Fatalf("steps after RevertAll: %v", got)
+	}
+	if !slices.Equal(r.action.undone, []string{"chaos"}) {
+		t.Fatalf("Undo calls: got %v, want [chaos]", r.action.undone)
+	}
+	// Only scenarios that were active announce their revert.
+	want := []string{"canary/1/20%", "canary/2/50%", "canary/0/" + engine.RevertedLabel}
+	if !slices.Equal(r.steps.published, want) {
+		t.Fatalf("published %v, want %v", r.steps.published, want)
+	}
+}
+
+// TestStepsFailFastDuringExclusive checks that Next, Revert and Rerun
+// answer ErrBusy while a reset holds the engine, and work again after.
+func TestStepsFailFastDuringExclusive(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(t)
+	ctx := context.Background()
+
+	inside := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- e.Exclusive(ctx, func(engine.Reverter) error {
+			close(inside)
+			<-release
+			return nil
+		})
+	}()
+	<-inside
+	for name, fn := range map[string]func(context.Context, string) (engine.ScenarioView, error){
+		"Next": e.Next, "Revert": e.Revert, "Rerun": e.Rerun,
+	} {
+		if _, err := fn(ctx, "canary"); !errors.Is(err, engine.ErrBusy) {
+			t.Errorf("%s during Exclusive: got %v, want ErrBusy", name, err)
+		}
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("Exclusive: %v", err)
+	}
+	if _, err := e.Next(ctx, "canary"); err != nil {
+		t.Fatalf("Next after Exclusive: %v", err)
+	}
+}
+
+// TestExclusiveWaitsForRunningStep checks that a reset waits for a running
+// step within its budget, and gives up when the budget runs out first.
+func TestExclusiveWaitsForRunningStep(t *testing.T) {
+	r := newRig(t)
+	r.action.held, r.action.hold = make(chan struct{}), make(chan struct{})
+	e := r.engine(t)
+	ctx := context.Background()
+
+	next := make(chan error, 1)
+	go func() {
+		_, err := e.Next(ctx, "chaos")
+		next <- err
+	}()
+	<-r.action.held
+
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	ran := false
+	err := e.Exclusive(short, func(engine.Reverter) error { ran = true; return nil })
+	if !errors.Is(err, context.DeadlineExceeded) || ran {
+		t.Fatalf("Exclusive past its deadline: got %v, ran %v; want DeadlineExceeded without running", err, ran)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- e.Exclusive(ctx, func(engine.Reverter) error { ran = true; return nil })
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("Exclusive returned while a step ran: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(r.action.hold)
+	if err := <-next; err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if err := <-done; err != nil || !ran {
+		t.Fatalf("Exclusive after the step: got %v, ran %v", err, ran)
+	}
+}
+
 // lockFixture is a scenario whose one step applies a policy and verifies
 // exfil is denied.
 var lockFixture = fstest.MapFS{

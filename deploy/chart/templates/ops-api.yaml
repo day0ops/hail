@@ -20,6 +20,7 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [httproutes]
     verbs: {{ $scenarioVerbs | toJson }}
+  # Preflight checks the ingress and waypoint are programmed.
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gateways]
     verbs: [get]
@@ -31,15 +32,23 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, delete]
-  # Reset restarts and scales only these; patching any other pod template
-  # would let ops-api run code as any identity in the namespace.
+  # Reset restarts query-service and dispatch by patching their pod
+  # template, scales the simulators through the scale subresource only, and
+  # waits on all four. A patchable template can change the image or
+  # serviceAccountName, so template patches are limited to the two
+  # Deployments a restart needs.
   - apiGroups: [apps]
     resources: [deployments]
+    resourceNames: [query-service, dispatch]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [driver-simulator, rider-simulator]
     verbs: [get]
   - apiGroups: [apps]
-    resources: [deployments, deployments/scale]
-    resourceNames: [query-service, dispatch, driver-simulator, rider-simulator]
-    verbs: [get, patch]
+    resources: [deployments/scale]
+    resourceNames: [driver-simulator, rider-simulator]
+    verbs: [patch]
 ---
 # Zero-trust locks down the infra workloads too.
 apiVersion: rbac.authorization.k8s.io/v1

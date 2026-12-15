@@ -431,9 +431,27 @@ func TestResetClearsEvidence(t *testing.T) {
 	if v.Counters.Drivers != 1 {
 		t.Errorf("drivers = %d, want live drivers kept", v.Counters.Drivers)
 	}
+	if !a.LastTripEvent().IsZero() {
+		t.Errorf("LastTripEvent = %v after Reset, want zero", a.LastTripEvent())
+	}
 	// A replay identical to one before the reset is relayed again.
 	a.replay(ReplayEvent{Replayed: 1, Total: 1, Pod: "q-1", At: t0})
 	if a.Snapshot(t0).Scenarios.Replay.LastReplay == nil {
 		t.Error("replay after Reset not recorded")
+	}
+}
+
+// TestLastTripEventIgnoresPayments checks that only trip events, not
+// payments, count as trips flowing.
+func TestLastTripEventIgnoresPayments(t *testing.T) {
+	a, _ := newAgg()
+	if !a.LastTripEvent().IsZero() {
+		t.Fatal("LastTripEvent set before any event")
+	}
+	request(t, a, "t1", "r1", false, t0)
+	advance(t, a, "t1", t0.Add(time.Second), events.DriverAssigned)
+	advance(t, a, "t1", t0.Add(5*time.Second), events.PaymentCaptured)
+	if got := a.LastTripEvent(); !got.Equal(t0.Add(time.Second)) {
+		t.Fatalf("LastTripEvent = %v, want %v", got, t0.Add(time.Second))
 	}
 }

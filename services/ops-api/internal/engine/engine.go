@@ -388,6 +388,16 @@ func (e *Engine) Revert(ctx context.Context, name string) (ScenarioView, error) 
 	if err != nil {
 		return ScenarioView{}, err
 	}
+	if err := e.revert(ctx, en); err != nil {
+		return ScenarioView{}, err
+	}
+	e.publishStep(ctx, name, 0, RevertedLabel)
+	delete(steps, name)
+	return e.view(en, steps), nil
+}
+
+func (e *Engine) revert(ctx context.Context, en entry) error {
+	name := en.scenario.Name
 	sel := fmt.Sprintf("%s=%s,%s!=true", scenarios.LabelScenario, name, marker.LabelMarker)
 	for _, t := range en.targets {
 		gvr, err := e.kube.ResourceFor(t.gvk)
@@ -395,23 +405,62 @@ func (e *Engine) Revert(ctx context.Context, name string) (ScenarioView, error) 
 			continue
 		}
 		if err != nil {
-			return ScenarioView{}, err
+			return err
 		}
 		if err := e.kube.DeleteByLabel(ctx, gvr, t.ns, sel); err != nil {
-			return ScenarioView{}, err
+			return err
 		}
 	}
 	for _, a := range en.actions {
 		if err := e.actions[a].Undo(ctx, name); err != nil {
-			return ScenarioView{}, fmt.Errorf("engine: %s undo %s: %w", name, a, err)
+			return fmt.Errorf("engine: %s undo %s: %w", name, a, err)
 		}
 	}
-	if err := e.markers.Delete(ctx, name); err != nil {
-		return ScenarioView{}, err
+	return e.markers.Delete(ctx, name)
+}
+
+// Reverter reverts every scenario. It is handed out by Exclusive and is
+// valid only inside it.
+type Reverter interface {
+	// RevertAll reverts every scenario as Revert does, active or not, and
+	// announces step 0 for those that were active. It tries them all and
+	// joins their errors.
+	RevertAll(ctx context.Context) error
+}
+
+// Exclusive runs fn holding the mutation slot, so no step, rerun or revert
+// interleaves with it; reset and end session run inside it. It waits for a
+// running mutation until ctx ends. The slot is not reentrant: fn reverts
+// through r and must not call Engine's own methods other than List.
+func (e *Engine) Exclusive(ctx context.Context, fn func(r Reverter) error) error {
+	select {
+	case e.slot <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("engine: wait for the running step: %w", ctx.Err())
 	}
-	e.publishStep(ctx, name, 0, RevertedLabel)
-	delete(steps, name)
-	return e.view(en, steps), nil
+	defer e.release()
+	return fn(lockedEngine{e})
+}
+
+type lockedEngine struct{ e *Engine }
+
+func (l lockedEngine) RevertAll(ctx context.Context) error {
+	e := l.e
+	steps, err := e.markers.Steps(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, en := range e.entries {
+		if err := e.revert(ctx, en); err != nil {
+			errs = append(errs, fmt.Errorf("engine: revert %s: %w", en.scenario.Name, err))
+			continue
+		}
+		if steps[en.scenario.Name] != 0 {
+			e.publishStep(ctx, en.scenario.Name, 0, RevertedLabel)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (e *Engine) publishStep(ctx context.Context, scenario string, step int, label string) {

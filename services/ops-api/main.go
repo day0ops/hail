@@ -1,13 +1,16 @@
 // Command ops-api is the presenter console's backend: it steps the demo
 // scenarios embedded from deploy/scenarios forward and reverts them,
-// applying their manifests and actions in the cluster, and serves the
-// evidence and live event feed the console shows.
+// applying their manifests and actions in the cluster, serves the evidence
+// and live event feed the console shows, and runs reset, end session and
+// preflight.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,17 +18,23 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/day0ops/hail/deploy/scenarios"
 	"github.com/day0ops/hail/pkg/httpx"
 	"github.com/day0ops/hail/pkg/natsx"
 	"github.com/day0ops/hail/services/ops-api/internal/actions"
+	"github.com/day0ops/hail/services/ops-api/internal/admin"
 	"github.com/day0ops/hail/services/ops-api/internal/api"
 	"github.com/day0ops/hail/services/ops-api/internal/engine"
 	"github.com/day0ops/hail/services/ops-api/internal/evidence"
 	"github.com/day0ops/hail/services/ops-api/internal/feed"
 	"github.com/day0ops/hail/services/ops-api/internal/kube"
 	"github.com/day0ops/hail/services/ops-api/internal/marker"
+	"github.com/day0ops/hail/services/ops-api/internal/preflight"
 	"github.com/day0ops/hail/services/ops-api/internal/prom"
+	"github.com/day0ops/hail/services/ops-api/internal/reset"
 )
 
 func requireEnv(name string) string {
@@ -48,10 +57,31 @@ func chaosScenarios(list []scenarios.Scenario) []string {
 	return names
 }
 
+// natsCheck is preflight's NATS check over ops-api's own client
+// connection, the port the lock-down admits ops-api to.
+type natsCheck struct {
+	nc *nats.Conn
+	js jetstream.JetStream
+}
+
+func (n natsCheck) Check(ctx context.Context) error {
+	if !n.nc.IsConnected() {
+		return errors.New("not connected")
+	}
+	if _, err := n.js.AccountInfo(ctx); err != nil {
+		return fmt.Errorf("jetstream: %w", err)
+	}
+	return nil
+}
+
 func main() {
 	natsURL := requireEnv("NATS_URL")
 	promURL := requireEnv("PROMETHEUS_URL")
 	rogueURL := requireEnv("ROGUE_URL")
+	publicURL := requireEnv("PUBLIC_URL")
+	joinAdminURL := requireEnv("JOIN_ADMIN_URL")
+	historyAdminURL := requireEnv("HISTORY_ADMIN_URL")
+	jwksURL := requireEnv("JWKS_URL")
 	vars := scenarios.Vars{
 		AppNamespace:        requireEnv("APP_NAMESPACE"),
 		InfraNamespace:      requireEnv("INFRA_NAMESPACE"),
@@ -130,7 +160,28 @@ func main() {
 		})
 	}()
 
-	h := &api.API{Engine: eng, Evidence: agg, Feed: hub}
+	history := &admin.History{BaseURL: historyAdminURL}
+	resetter := &reset.Resetter{
+		Engine:      eng,
+		Streams:     reset.JetStream{JS: js},
+		Deployments: reset.KubeDeployments{Client: k, Namespace: vars.AppNamespace},
+		Counters:    agg,
+		History:     history,
+		Join:        &admin.Join{BaseURL: joinAdminURL},
+	}
+	checker := &preflight.Checker{
+		NATS:      natsCheck{nc: nc, js: js},
+		History:   history,
+		Trips:     agg,
+		Scenarios: eng,
+		Kube:      k,
+		Namespace: vars.AppNamespace,
+		JWKSURL:   jwksURL,
+		PublicURL: publicURL,
+		StubAddr:  net.JoinHostPort("payment-provider."+vars.ExternalNamespace, "443"),
+	}
+
+	h := &api.API{Engine: eng, Evidence: agg, Feed: hub, Resetter: resetter, Preflight: checker}
 	srv := httpx.NewServer(":"+port, h.Handler(), nc.IsConnected)
 	// Shutdown waits for in-flight steps and resets but not for open feed
 	// streams.

@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
@@ -23,8 +24,10 @@ const FieldManager = "hail-ops-api"
 
 // Resources ops-api addresses directly rather than through a manifest.
 var (
-	ConfigMaps = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
-	Pods       = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	ConfigMaps  = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	Pods        = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	Deployments = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	Gateways    = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"}
 )
 
 // Client is the subset of the Kubernetes API the scenario engine and its
@@ -37,6 +40,11 @@ type Client interface {
 	// It returns a NotFound error when obj is gone and a Conflict error
 	// when it changed since it was read; it never creates.
 	Update(ctx context.Context, obj *unstructured.Unstructured) error
+	// Get returns one object by name.
+	Get(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error)
+	// MergePatch applies a JSON merge patch (RFC 7386) to one object, or
+	// to its subresource when one is named (e.g. "scale").
+	MergePatch(ctx context.Context, gvr schema.GroupVersionResource, ns, name string, patch []byte, subresources ...string) error
 	// Delete deletes one object by name.
 	Delete(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) error
 	// DeleteByLabel deletes every object of gvr in ns matching selector.
@@ -59,6 +67,10 @@ func NewInCluster() (*Dynamic, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kube: in-cluster config: %w", err)
 	}
+	// client-go's default 5 QPS throttles a revert-all sweep (a list per
+	// kind and namespace for every scenario) to well over 10 s.
+	cfg.QPS = 50
+	cfg.Burst = 100
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("kube: dynamic client: %w", err)
@@ -115,6 +127,25 @@ func (d *Dynamic) Update(ctx context.Context, obj *unstructured.Unstructured) er
 		metav1.UpdateOptions{FieldManager: FieldManager})
 	if err != nil {
 		return fmt.Errorf("kube: update %s %s/%s: %w", obj.GetKind(), obj.GetNamespace(), obj.GetName(), err)
+	}
+	return nil
+}
+
+// Get implements Client.
+func (d *Dynamic) Get(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+	obj, err := d.dyn.Resource(gvr).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("kube: get %s %s/%s: %w", gvr.Resource, ns, name, err)
+	}
+	return obj, nil
+}
+
+// MergePatch implements Client.
+func (d *Dynamic) MergePatch(ctx context.Context, gvr schema.GroupVersionResource, ns, name string, patch []byte, subresources ...string) error {
+	_, err := d.dyn.Resource(gvr).Namespace(ns).Patch(ctx, name, types.MergePatchType, patch,
+		metav1.PatchOptions{FieldManager: FieldManager}, subresources...)
+	if err != nil {
+		return fmt.Errorf("kube: patch %s %s/%s: %w", gvr.Resource, ns, name, err)
 	}
 	return nil
 }

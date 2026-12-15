@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 )
 
 // Fake stores objects in memory, keyed by resource, namespace and name, and
@@ -24,6 +25,12 @@ type Fake struct {
 	// ApplyDelay, when set, sleeps inside every Apply to widen race
 	// windows.
 	ApplyDelay time.Duration
+	// OnApply, when set, is called at the start of every Apply, so a test
+	// can tell an Apply has begun.
+	OnApply func()
+	// Subresources records every subresource MergePatch wrote, as
+	// "name/subresource".
+	Subresources []string
 	// Missing lists kinds ResourceFor reports as not installed.
 	Missing []string
 
@@ -69,6 +76,9 @@ func (f *Fake) Apply(_ context.Context, obj *unstructured.Unstructured) error {
 	if err != nil {
 		return err
 	}
+	if f.OnApply != nil {
+		f.OnApply()
+	}
 	if f.ApplyDelay > 0 {
 		time.Sleep(f.ApplyDelay)
 	}
@@ -97,6 +107,67 @@ func (f *Fake) Update(_ context.Context, obj *unstructured.Unstructured) error {
 	}
 	f.store(k, obj)
 	return nil
+}
+
+// Get implements kube.Client, returning a copy.
+func (f *Fake) Get(_ context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.objects[key(gvr, ns, name)]
+	if !ok {
+		return nil, apierrors.NewNotFound(gvr.GroupResource(), name)
+	}
+	return o.DeepCopy(), nil
+}
+
+// MergePatch implements kube.Client. The only subresource it knows is
+// "scale", whose spec.replicas is the parent's, so the patch applies to the
+// parent unchanged. Patched subresources are recorded in Subresources.
+func (f *Fake) MergePatch(_ context.Context, gvr schema.GroupVersionResource, ns, name string, patch []byte, subresources ...string) error {
+	switch {
+	case len(subresources) == 0:
+	case len(subresources) == 1 && subresources[0] == "scale":
+	default:
+		return fmt.Errorf("kubetest: subresource %v not supported", subresources)
+	}
+	var p map[string]any
+	if err := utiljson.Unmarshal(patch, &p); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := key(gvr, ns, name)
+	o, ok := f.objects[k]
+	if !ok {
+		return apierrors.NewNotFound(gvr.GroupResource(), name)
+	}
+	if len(subresources) > 0 {
+		f.Subresources = append(f.Subresources, name+"/"+subresources[0])
+	}
+	c := o.DeepCopy()
+	mergePatch(c.Object, p)
+	f.store(k, c)
+	return nil
+}
+
+// mergePatch applies RFC 7386: null deletes, objects merge, anything else
+// replaces.
+func mergePatch(dst, patch map[string]any) {
+	for k, v := range patch {
+		switch pv := v.(type) {
+		case nil:
+			delete(dst, k)
+		case map[string]any:
+			dv, ok := dst[k].(map[string]any)
+			if !ok {
+				dv = map[string]any{}
+			}
+			mergePatch(dv, pv)
+			dst[k] = dv
+		default:
+			dst[k] = v
+		}
+	}
 }
 
 // Delete implements kube.Client.

@@ -13,6 +13,8 @@ import (
 	"github.com/day0ops/hail/pkg/httpx"
 	"github.com/day0ops/hail/services/ops-api/internal/engine"
 	"github.com/day0ops/hail/services/ops-api/internal/evidence"
+	"github.com/day0ops/hail/services/ops-api/internal/preflight"
+	"github.com/day0ops/hail/services/ops-api/internal/reset"
 )
 
 // Engine is the scenario engine the API drives.
@@ -28,12 +30,25 @@ type Evidence interface {
 	Snapshot(now time.Time) evidence.View
 }
 
-// API serves the scenario, evidence and feed endpoints.
+// Resetter runs reset and end session.
+type Resetter interface {
+	Reset(ctx context.Context) (reset.Result, error)
+	EndSession(ctx context.Context) (reset.EndSessionResult, error)
+}
+
+// Preflight runs the preflight checks.
+type Preflight interface {
+	Run(ctx context.Context) preflight.Report
+}
+
+// API serves the scenario, evidence, feed, reset and preflight endpoints.
 type API struct {
 	Engine   Engine
 	Evidence Evidence
 	// Feed streams live events as Server-Sent Events.
-	Feed http.Handler
+	Feed      http.Handler
+	Resetter  Resetter
+	Preflight Preflight
 }
 
 // conflictBody is the 409 scenario_conflict body: the shared error shape
@@ -57,8 +72,37 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("/scenarios/{name}/rerun", httpx.AllowMethod(http.MethodPost, a.step(a.Engine.Rerun)))
 	mux.HandleFunc("/evidence", httpx.AllowMethod(http.MethodGet, a.evidence))
 	mux.HandleFunc("/feed", httpx.AllowMethod(http.MethodGet, a.Feed.ServeHTTP))
+	mux.HandleFunc("/reset", httpx.AllowMethod(http.MethodPost, a.reset))
+	mux.HandleFunc("/end-session", httpx.AllowMethod(http.MethodPost, a.endSession))
+	mux.HandleFunc("/preflight", httpx.AllowMethod(http.MethodGet, a.preflight))
 	mux.HandleFunc("/echo", httpx.AllowMethod(http.MethodGet, echo))
 	return mux
+}
+
+func (a *API) reset(w http.ResponseWriter, r *http.Request) {
+	res, err := a.Resetter.Reset(r.Context())
+	if err != nil {
+		log.Printf("ops-api: reset: %v", err)
+		httpx.WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	log.Printf("ops-api: reset in %d ms", res.DurationMs)
+	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+func (a *API) endSession(w http.ResponseWriter, r *http.Request) {
+	res, err := a.Resetter.EndSession(r.Context())
+	if err != nil {
+		log.Printf("ops-api: end session: %v", err)
+		httpx.WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	log.Printf("ops-api: end session deleted %d guests, reset in %d ms", res.GuestsDeleted, res.Reset.DurationMs)
+	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+func (a *API) preflight(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, a.Preflight.Run(r.Context()))
 }
 
 func (a *API) list(w http.ResponseWriter, r *http.Request) {

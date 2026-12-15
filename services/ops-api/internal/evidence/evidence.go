@@ -198,6 +198,7 @@ type Aggregator struct {
 	replays    map[string]ReplayEvent
 	lastReplay *ReplayEvent
 	drivers    map[string]time.Time
+	lastTrip   time.Time
 	prom       promValues
 	rebuilding *bool
 }
@@ -227,6 +228,15 @@ func (a *Aggregator) Reset() {
 	a.probes = map[string]api.ProbeResult{}
 	a.replays = map[string]ReplayEvent{}
 	a.lastReplay = nil
+	a.lastTrip = time.Time{}
+}
+
+// LastTripEvent returns when the newest trip event (any RIDES event but a
+// payment) was stored, zero when none has been seen since start or Reset.
+func (a *Aggregator) LastTripEvent() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastTrip
 }
 
 // ride records RIDES event e, stored at at, and relays it to the feed when
@@ -235,6 +245,9 @@ func (a *Aggregator) ride(now time.Time, e events.Envelope, at time.Time, traceI
 	u := a.Trips.apply(e, at)
 	a.mu.Lock()
 	a.rides.add(now, at, e.Type)
+	if e.Type != events.PaymentCaptured && e.Type != events.PaymentFailed && at.After(a.lastTrip) {
+		a.lastTrip = at
+	}
 	if u.assigned {
 		a.matchTimes.add(now, at, u.timeToMatch)
 	}

@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down e2e e2e-ui spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down reset e2e e2e-ui spike-up spike-down spike-images spike-workloads spike-check
 
 # Installs the web dependencies when node_modules is missing or older than
 # the lockfile. The stamp is written after a successful npm ci.
@@ -90,6 +90,12 @@ up:
 
 down:
 	hack/down.sh
+
+# Resets the running demo through ops-api (port-forwarded): reverts every
+# scenario, clears trips and restarts the stateful services. Keeps guests
+# and every non-guest ride.
+reset:
+	hack/reset.sh
 
 # Needs `make up`; drives the deployed ride loop through the kgateway ingress.
 # Ride budgets grow with each leg's published speed (see follow in
