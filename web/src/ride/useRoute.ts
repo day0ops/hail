@@ -1,0 +1,53 @@
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import type { LngLat } from "../map/interpolate";
+import { fetchRoute, NoRouteError, type Route } from "../map/route";
+import { haversineMeters } from "./countdown";
+
+/** Below this, pickup and drop-off count as the same place. */
+const SAME_PLACE_M = 40;
+
+/** Driving route lookup state for a pickup and drop-off pair. */
+export type RouteState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ready"; route: Route }
+  | { status: "error"; message: string };
+
+const IDLE: RouteState = { status: "idle" };
+const LOADING: RouteState = { status: "loading" };
+const SAME_PLACE: RouteState = { status: "error", message: "Pickup and drop-off are the same place." };
+
+async function loadRoute(from: LngLat, to: LngLat, signal: AbortSignal): Promise<Route> {
+  try {
+    return await fetchRoute(from, to, signal);
+  } catch (err) {
+    if (!signal.aborted) console.warn("route:", err);
+    throw err;
+  }
+}
+
+/** Road route between two points via OSRM, refetched only when either point moves. */
+export function useRoute(from: LngLat | null | undefined, to: LngLat | null | undefined): RouteState {
+  const tooClose = !!from && !!to && haversineMeters(from, to) < SAME_PLACE_M;
+  const pair = from && to && !tooClose ? { from, to } : null;
+  const query = useQuery({
+    queryKey: ["route", from?.lng, from?.lat, to?.lng, to?.lat],
+    queryFn: pair ? ({ signal }) => loadRoute(pair.from, pair.to, signal) : skipToken,
+  });
+
+  const { data, error } = query;
+  return useMemo((): RouteState => {
+    if (!from || !to) return IDLE;
+    if (tooClose) return SAME_PLACE;
+    if (data) return { status: "ready", route: data };
+    if (error) {
+      const message =
+        error instanceof NoRouteError
+          ? "There's no driving route between these places."
+          : "We couldn't load the route. Try again in a moment.";
+      return { status: "error", message };
+    }
+    return LOADING;
+  }, [from, to, tooClose, data, error]);
+}

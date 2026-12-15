@@ -12,7 +12,8 @@ export interface AuthContextValue {
   /** True while the access token is expired and renewal keeps failing transiently. */
   renewing: boolean;
   user: AuthUser | null;
-  accessToken: () => Promise<string>;
+  /** Current access token; refresh forces a renewal, for when the server rejected the cached one. */
+  accessToken: (opts?: { refresh?: boolean }) => Promise<string>;
   login: (returnTo?: string) => Promise<void>;
   logout: () => Promise<void>;
   /** Finishes the redirect from Keycloak and resolves to the route to return to. */
@@ -151,11 +152,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [login, renewSession]);
 
-  const accessToken = useCallback(async () => {
+  const accessToken = useCallback(async (opts?: { refresh?: boolean }) => {
     const manager = managerRef.current;
     if (!manager) throw new Error("auth: not initialised");
     const current = await manager.getUser();
-    if (current && !current.expired) return current.access_token;
+    if (current && !current.expired && !opts?.refresh) return current.access_token;
 
     try {
       const renewed = await renewSession();

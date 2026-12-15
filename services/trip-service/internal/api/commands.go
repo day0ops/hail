@@ -141,11 +141,12 @@ func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	httpx.WriteJSON(w, http.StatusOK, contract.QuoteResponse{
-		QuoteToken:     token,
-		FareCents:      fareCents,
-		Currency:       currency,
-		PricingVersion: version,
-		ExpiresAt:      expiresAt,
+		QuoteToken:       token,
+		FareCents:        fareCents,
+		Currency:         currency,
+		PricingVersion:   version,
+		ExpiresAt:        expiresAt,
+		ExpiresInSeconds: int(quoteExpiry / time.Second),
 	})
 }
 

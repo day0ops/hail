@@ -2,12 +2,15 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** The parsed error body, for errors that carry extra fields such as a 409's current trip. */
+  readonly body: unknown;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, body?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.body = body;
   }
 }
 
@@ -21,9 +24,11 @@ export function setTokenProvider(provider: TokenProvider | undefined) {
   tokenProvider = provider;
 }
 
-async function toApiError(res: Response): Promise<ApiError> {
+/** Builds an ApiError from a non-2xx response, parsing its JSON error body when there is one. */
+export async function toApiError(res: Response): Promise<ApiError> {
   let code = "unknown";
   let message = res.statusText || `HTTP ${res.status}`;
+  let parsed: unknown;
   try {
     const body = (await res.json()) as {
       error?: { code?: string; message?: string };
@@ -33,10 +38,11 @@ async function toApiError(res: Response): Promise<ApiError> {
     // OSRM errors are flat {"code","message"} rather than the httpx shape.
     code = body.error?.code ?? body.code ?? code;
     message = body.error?.message ?? body.message ?? message;
+    parsed = body;
   } catch {
     // Non-JSON error body (a gateway 401/503): keep the status text.
   }
-  return new ApiError(res.status, code, message);
+  return new ApiError(res.status, code, message, parsed);
 }
 
 /**

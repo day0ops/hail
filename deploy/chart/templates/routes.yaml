@@ -61,6 +61,48 @@ spec:
       backendRefs:
         - name: places
           port: 80
+    # SSE streams stay open indefinitely; Envoy's default 15s route timeout
+    # would cut them, so these rules disable it. Heartbeats keep them alive.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/query/ops/stream
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt-ops
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /ops/stream
+      backendRefs:
+        - name: query-service
+          port: 80
+      timeouts:
+        request: 0s
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/query/me/stream
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /me/stream
+      backendRefs:
+        - name: query-service
+          port: 80
+      timeouts:
+        request: 0s
     - matches:
         - path:
             type: PathPrefix

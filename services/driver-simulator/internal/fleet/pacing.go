@@ -8,7 +8,9 @@ import (
 	"github.com/day0ops/hail/pkg/geo"
 )
 
-// Pacing and cadence values.
+// Pacing and cadence values. The rider web app mirrors PickupTarget,
+// TripTarget, minSpeed and maxSpeed in web/src/ride/countdown.ts to estimate
+// ETAs before a driver reports a moving speed; keep the two in sync.
 const (
 	// TickInterval is the simulation step and the position write cadence
 	// for drivers on a trip.

@@ -77,13 +77,14 @@ function newManager() {
   };
 }
 
-const probe: { token?: () => Promise<string> } = {};
+const probe: { token?: () => Promise<string>; refresh?: () => Promise<string> } = {};
 const token = () => probe.token!();
 
 function Probe() {
   const { status, renewing, accessToken } = useAuth();
   useEffect(() => {
     probe.token = accessToken;
+    probe.refresh = () => accessToken({ refresh: true });
   }, [accessToken]);
   return (
     <p>
@@ -194,6 +195,15 @@ describe("AuthProvider renew handling", () => {
     resolve(manager.user);
 
     await expect(Promise.all(calls)).resolves.toEqual(Array(5).fill("tok-new"));
+    expect(manager.signinSilent).toHaveBeenCalledTimes(1);
+  });
+
+  it("renews a still-valid token when asked to refresh", async () => {
+    await mount();
+    manager.signinSilent.mockResolvedValue({ ...manager.user, access_token: "tok-refreshed" });
+
+    await expect(token()).resolves.toBe("tok-valid");
+    await expect(probe.refresh!()).resolves.toBe("tok-refreshed");
     expect(manager.signinSilent).toHaveBeenCalledTimes(1);
   });
 

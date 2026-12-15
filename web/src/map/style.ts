@@ -433,8 +433,9 @@ export function buildSoftStyle(origin: string): StyleSpecification {
       placeLayer("place-neighbourhood", ["neighbourhood", "quarter"], 14, 24, [[14, 10], [17, 12]]),
       placeLayer("place-suburb", ["suburb"], 12, 24, [[12, 10], [15, 13]]),
       placeLayer("place-village", ["village", "hamlet", "isolated_dwelling"], 10, 24, [[10, 10], [14, 13]]),
-      placeLayer("place-town", ["town"], 8, 24, [[8, 11], [14, 15]], true),
-      placeLayer("place-city", ["city"], 4, 24, [[4, 11], [10, 15], [16, 20]], true),
+      // City and town names say nothing at street zoom, and their halos would hide route ends and pins.
+      placeLayer("place-town", ["town"], 8, 12, [[8, 11], [12, 14]], true),
+      placeLayer("place-city", ["city"], 4, 12, [[4, 11], [10, 15]], true),
       placeLayer("place-state", ["state", "province"], 4, 8, [[4, 10], [7, 12]]),
       placeLayer("place-country", ["country"], 1, 7, [[1, 11], [5, 15]], true),
     ],

@@ -23,6 +23,7 @@ vi.mock("maplibre-gl", () => ({
       this.state.load = cb;
     };
     easeTo = vi.fn();
+    resize = vi.fn();
     remove = () => {
       this.state.removed = true;
     };

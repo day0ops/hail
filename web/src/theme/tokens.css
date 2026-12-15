@@ -59,6 +59,24 @@
   --brand-color: #c6ff3d;
   --avatar-bg: #c6ff3d;
   --avatar-ink: #0b0f14;
+
+  --accent-hover: #d4ff6b;
+  --box-bg: rgba(255, 255, 255, 0.05);
+  --box-border: rgba(255, 255, 255, 0.06);
+  --btn-ghost-bg: rgba(255, 255, 255, 0.07);
+  --track: #232a34;
+  --progress-fill: #c6ff3d;
+  --progress-glow: 0 0 12px rgba(198, 255, 61, 0.8);
+  --plate-bg: #0b0f14;
+  --plate-ink: #c6ff3d;
+  --plate-border: 1px solid #2a323d;
+  --stop-square: #f4f6f8;
+  --danger: #ff7a7a;
+  --danger-bg: #e5484d;
+  --ok: #c6ff3d;
+  --pending: #f5c451;
+  --pin-ring: #14171c;
+  --rail: rgba(255, 255, 255, 0.2);
 }
 
 :root[data-theme="soft"] {
@@ -97,4 +115,22 @@
   --brand-color: #5b4cf0;
   --avatar-bg: #5b4cf0;
   --avatar-ink: #ffffff;
+
+  --accent-hover: #4b3be0;
+  --box-bg: #f4efe6;
+  --box-border: transparent;
+  --btn-ghost-bg: #f4efe6;
+  --track: #ece6dc;
+  --progress-fill: linear-gradient(90deg, #5b4cf0, #9b8cff);
+  --progress-glow: none;
+  --plate-bg: #ffffff;
+  --plate-ink: #1d1b16;
+  --plate-border: 1.5px solid #e3ddd2;
+  --stop-square: #1d1b16;
+  --danger: #c4373b;
+  --danger-bg: #d43f43;
+  --ok: #23854f;
+  --pending: #a66a00;
+  --pin-ring: #ffffff;
+  --rail: #d8d0c3;
 }
