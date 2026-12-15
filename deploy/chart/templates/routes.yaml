@@ -61,6 +61,24 @@ spec:
       backendRefs:
         - name: places
           port: 80
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/history
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: history-service
+          port: 80
     # SSE streams stay open indefinitely; Envoy's default 15s route timeout
     # would cut them, so these rules disable it. Heartbeats keep them alive.
     - matches:

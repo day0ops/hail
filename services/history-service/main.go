@@ -17,6 +17,7 @@ import (
 
 	"github.com/day0ops/hail/pkg/httpx"
 	"github.com/day0ops/hail/pkg/natsx"
+	"github.com/day0ops/hail/services/history-service/internal/api"
 	"github.com/day0ops/hail/services/history-service/internal/projection"
 	"github.com/day0ops/hail/services/history-service/internal/store"
 )
@@ -40,6 +41,10 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
+	adminPort := os.Getenv("ADMIN_PORT")
+	if adminPort == "" {
+		adminPort = "9090"
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -49,8 +54,23 @@ func main() {
 		log.Fatalf("history: connect to nats: %v", err)
 	}
 
+	// pgxpool connects lazily, so the pool exists before the database is
+	// reachable and the servers can start serving health immediately.
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		log.Fatalf("history: open database: %v", err)
+	}
+	defer pool.Close()
+	st := &store.Store{Pool: pool}
+	h := &api.API{Store: st}
+
 	var ready atomic.Bool
-	httpSrv := httpx.NewServer(":"+port, http.NewServeMux(), func() bool { return ready.Load() && nc.IsConnected() })
+	httpSrv := httpx.NewServer(":"+port, h.PublicHandler(), func() bool { return ready.Load() && nc.IsConnected() })
+	adminSrv := &http.Server{
+		Addr:              ":" + adminPort,
+		Handler:           h.AdminHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	go func() {
 		log.Printf("history: listening on :%s", port)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -58,14 +78,17 @@ func main() {
 		}
 	}()
 
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		log.Fatalf("history: open database: %v", err)
-	}
-	defer pool.Close()
 	if err := store.Migrate(ctx, pool); err != nil {
 		log.Fatalf("history: %v", err)
 	}
+
+	// Started after Migrate so an admin delete cannot hit a missing table.
+	go func() {
+		log.Printf("history: admin listening on :%s", adminPort)
+		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("history: admin serve: %v", err)
+		}
+	}()
 
 	if err := natsx.EnsureInfra(ctx, js, replicas); err != nil {
 		log.Fatalf("history: ensure infra: %v", err)
@@ -75,7 +98,7 @@ func main() {
 		log.Fatalf("history: create consumer: %v", err)
 	}
 
-	p := &projection.Projector{Store: &store.Store{Pool: pool}}
+	p := &projection.Projector{Store: st}
 	runDone := make(chan error, 1)
 	go func() { runDone <- p.Run(ctx, cons) }()
 	ready.Store(true)
@@ -93,6 +116,9 @@ func main() {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("history: shutdown: %v", err)
+	}
+	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("history: admin shutdown: %v", err)
 	}
 	if err := <-runDone; err != nil {
 		log.Printf("history: projection: %v", err)

@@ -189,10 +189,12 @@ services:
   history-service:
     ns: app
     replicas: 1
+    adminPort: 9090
     waitForDatabase: true
     secretEnv:
       DATABASE_URL: history-db
     env:
+      ADMIN_PORT: "9090"
       NATS_URL: "{{ tpl .Values.natsURL . }}"
       NATS_REPLICAS: "{{ .Values.nats.replicas }}"
   payment:
