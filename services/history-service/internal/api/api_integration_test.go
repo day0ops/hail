@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/day0ops/hail/pkg/events"
 	"github.com/day0ops/hail/pkg/testutil"
 	"github.com/day0ops/hail/services/history-service/internal/api"
@@ -20,7 +18,7 @@ import (
 // cursor against Postgres, with ties on ended_at spanning page boundaries.
 func TestPaginationAcrossTiesWithRealStore(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testutil.StartPostgres(t))
+	pool, err := store.NewPool(ctx, testutil.StartPostgres(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}

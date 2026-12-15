@@ -197,6 +197,7 @@ services:
       ADMIN_PORT: "9090"
       NATS_URL: "{{ tpl .Values.natsURL . }}"
       NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      SEED_TIME_ZONE: "{{ .Values.history.seedTimeZone }}"
   payment:
     ns: app
     replicas: 1
@@ -239,6 +240,11 @@ services:
     replicas: 1
     env:
       FAIL_RATE: "0"
+
+history:
+  # IANA zone the seeded demo rides are scheduled in, so their hours look
+  # plausible to the person viewing them. hack/up.sh sets it to the host zone.
+  seedTimeZone: "UTC"
 
 # In-cluster endpoints shared by the service env above (templates).
 natsURL: "nats://nats.{{ .Values.namespaces.infra }}:4222"

@@ -298,7 +298,7 @@ func (f *Fleet) grow() {
 // road-snapped. Caller holds f.mu.
 func (f *Fleet) addDriver(at events.Place) *driver {
 	i := len(f.drivers)
-	d := &driver{id: DriverID(i), profile: ProfileFor(i), pos: at}
+	d := &driver{id: DriverID(i), profile: sim.ProfileFor(i), pos: at}
 	f.drivers = append(f.drivers, d)
 	f.byID[d.id] = d
 	return d

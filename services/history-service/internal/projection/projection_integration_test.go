@@ -38,7 +38,7 @@ func start(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
 
-	pool, err := pgxpool.New(ctx, testutil.StartPostgres(t))
+	pool, err := store.NewPool(ctx, testutil.StartPostgres(t), "UTC")
 	if err != nil {
 		t.Fatal(err)
 	}

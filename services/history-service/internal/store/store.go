@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	_ "time/tzdata" // zone lookup must not depend on the image having tzdata
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -79,6 +80,29 @@ type Cursor struct {
 // Store reads and writes the rides table.
 type Store struct {
 	Pool *pgxpool.Pool
+}
+
+// NewPool opens a pool whose connections carry seedTimeZone, an IANA zone
+// name, as the hail.seed_time_zone setting that the seed migration reads.
+// It returns an error for an unknown zone. Like pgxpool.New it connects
+// lazily.
+func NewPool(ctx context.Context, databaseURL, seedTimeZone string) (*pgxpool.Pool, error) {
+	if _, err := time.LoadLocation(seedTimeZone); err != nil || seedTimeZone == "" || seedTimeZone == "Local" {
+		return nil, fmt.Errorf("store: unknown seed time zone %q (want an IANA name such as Europe/Berlin)", seedTimeZone)
+	}
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("store: parse database url: %w", err)
+	}
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SELECT set_config('hail.seed_time_zone', $1, false)", seedTimeZone)
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("store: open pool: %w", err)
+	}
+	return pool, nil
 }
 
 // Migrate applies every pending migration to the database behind pool. It

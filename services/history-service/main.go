@@ -13,8 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/day0ops/hail/pkg/httpx"
 	"github.com/day0ops/hail/pkg/natsx"
 	"github.com/day0ops/hail/services/history-service/internal/api"
@@ -30,6 +28,11 @@ func main() {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Fatal("history: DATABASE_URL is required")
+	}
+
+	seedTimeZone := os.Getenv("SEED_TIME_ZONE")
+	if seedTimeZone == "" {
+		seedTimeZone = "UTC"
 	}
 
 	replicas, err := natsx.ReplicasFromEnv()
@@ -56,9 +59,9 @@ func main() {
 
 	// pgxpool connects lazily, so the pool exists before the database is
 	// reachable and the servers can start serving health immediately.
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := store.NewPool(ctx, databaseURL, seedTimeZone)
 	if err != nil {
-		log.Fatalf("history: open database: %v", err)
+		log.Fatalf("history: %v", err)
 	}
 	defer pool.Close()
 	st := &store.Store{Pool: pool}

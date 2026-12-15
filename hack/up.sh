@@ -65,6 +65,22 @@ kubectl --context "$CONTEXT" label namespace "$APP_NS" app.kubernetes.io/managed
 kubectl --context "$CONTEXT" annotate namespace "$APP_NS" \
   meta.helm.sh/release-name="$RELEASE" meta.helm.sh/release-namespace="$APP_NS" --overwrite
 
+# IANA zone for the seeded ride history; override with SEED_TIME_ZONE.
+host_time_zone() {
+  local tz=""
+  if [ -L /etc/localtime ]; then
+    tz="$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')"
+  fi
+  if [ -z "$tz" ] && [ -r /etc/timezone ]; then
+    tz="$(cat /etc/timezone)"
+  fi
+  if [ -z "$tz" ] && command -v timedatectl >/dev/null 2>&1; then
+    tz="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
+  fi
+  echo "${tz:-UTC}"
+}
+SEED_TIME_ZONE="${SEED_TIME_ZONE:-$(host_time_zone)}"
+
 # --wait covers every Deployment and the NATS StatefulSet, in all namespaces
 # the release owns.
 helm upgrade --install "$RELEASE" "$REPO_ROOT/deploy/chart" \
@@ -79,6 +95,7 @@ helm upgrade --install "$RELEASE" "$REPO_ROOT/deploy/chart" \
   --set "postgres.image=postgres:${POSTGRES_VERSION}" \
   --set "keycloak.image=$KEYCLOAK_IMAGE" \
   --set "keycloak.realmRenderImage=$YQ_IMAGE" \
+  --set "history.seedTimeZone=$SEED_TIME_ZONE" \
   --wait --timeout 10m
 
 # helm --wait does not cover the proxies kgateway and istiod create for the

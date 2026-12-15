@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/day0ops/hail/pkg/api"
+	"github.com/day0ops/hail/pkg/fare"
 	"github.com/day0ops/hail/pkg/geo"
 	"github.com/day0ops/hail/pkg/httpx"
-	"github.com/day0ops/hail/services/pricing/internal/fare"
 )
 
 // versionHeader carries the serving pricing version on every /quote

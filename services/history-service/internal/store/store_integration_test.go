@@ -18,8 +18,13 @@ import (
 
 func newStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
 	t.Helper()
+	return newStoreIn(t, "UTC")
+}
+
+func newStoreIn(t *testing.T, zone string) (*store.Store, *pgxpool.Pool) {
+	t.Helper()
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testutil.StartPostgres(t))
+	pool, err := store.NewPool(ctx, testutil.StartPostgres(t), zone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,14 +147,29 @@ func TestDeleteRiderAndGuests(t *testing.T) {
 		}
 	}
 
+	seedRows := func() int {
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM rides WHERE trip_id LIKE 'seed-%'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	seedBefore := seedRows()
+	if seedBefore != 45 {
+		t.Fatalf("seed rows = %d, want 45", seedBefore)
+	}
+
 	if n, err := s.DeleteRider(ctx, "alice"); err != nil || n != 2 {
 		t.Fatalf("DeleteRider = %d, %v, want 2", n, err)
 	}
 	if n, err := s.DeleteGuests(ctx); err != nil || n != 2 {
 		t.Fatalf("DeleteGuests = %d, %v, want 2", n, err)
 	}
+	if got := seedRows(); got != seedBefore {
+		t.Fatalf("seed rows after deletes = %d, want %d", got, seedBefore)
+	}
 	var left []string
-	r, err := pool.Query(ctx, "SELECT trip_id FROM rides ORDER BY trip_id")
+	r, err := pool.Query(ctx, "SELECT trip_id FROM rides WHERE trip_id NOT LIKE 'seed-%' ORDER BY trip_id")
 	if err != nil {
 		t.Fatal(err)
 	}
