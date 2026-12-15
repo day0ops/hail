@@ -2,12 +2,13 @@ import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import type { LineString } from "geojson";
 import type { LngLat as MapLngLat } from "maplibre-gl";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, apiFetch } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
 import { RequireAuth } from "../auth/RequireAuth";
 import { BottomSheet, PeekEnd, type Snap } from "../components/BottomSheet";
-import { useMediaQuery } from "../components/useMediaQuery";
+import { PHONE_QUERY, useMediaQuery } from "../components/useMediaQuery";
+import { usePanelLeft } from "../components/usePanelLeft";
 import { CarMarker } from "../map/CarMarker";
 import type { LngLat } from "../map/interpolate";
 import { KeepInView } from "../map/KeepInView";
@@ -25,7 +26,7 @@ import { PlanPanel, type PlanField, type Preview } from "../ride/PlanPanel";
 import { QuotePanel } from "../ride/QuotePanel";
 import { isTerminal, type DriverPosition, type Place, type PlaceResult, type TripView } from "../ride/types";
 import { useRiderStream } from "../ride/useRiderStream";
-import { useRoute, type RouteState } from "../ride/useRoute";
+import { routePoints, snapped, useRoute, type RouteState } from "../ride/useRoute";
 import { ACCENT, useTheme } from "../theme/ThemeProvider";
 
 export const Route = createFileRoute("/ride")({
@@ -34,9 +35,6 @@ export const Route = createFileRoute("/ride")({
 
 /** Default pickup: a central, well-known spot, since the app never asks for geolocation. */
 const UNION_SQUARE: Place = { lat: 37.78794, lng: -122.407549, label: "Union Square" };
-
-// Matches the bottom sheet breakpoint in styles.css.
-const PHONE_QUERY = "(max-width: 767px)";
 
 type SheetStage = Stage | "loading";
 
@@ -73,25 +71,6 @@ function pickError(err: unknown): string {
   }
   if (err instanceof ApiError && err.status === 404) return "No street there. Try a spot closer to a road.";
   return "We couldn't look up that spot. Try again.";
-}
-
-/** Right edge of the floating desktop panel, which the map keeps clear of. */
-function usePanelLeft(panel: HTMLElement | null): number {
-  const [left, setLeft] = useState(0);
-  useEffect(() => {
-    if (!panel) return;
-    const measure = () => setLeft(Math.round(panel.offsetLeft + panel.offsetWidth));
-    const ro = new ResizeObserver(measure);
-    ro.observe(panel);
-    measure();
-    return () => ro.disconnect();
-  }, [panel]);
-  return left;
-}
-
-function routePoints(route: RouteState, fallback: (Place | null | undefined)[]): LngLat[] {
-  if (route.status === "ready") return route.route.geometry.coordinates.map(([lng, lat]) => ({ lng: lng!, lat: lat! }));
-  return fallback.filter((p): p is Place => !!p);
 }
 
 const LIVE_STAGES: ReadonlySet<Stage> = new Set(["matching", "arriving", "arrived", "inTrip", "completed", "noDriver", "cancelled"]);
@@ -348,14 +327,6 @@ function Ride() {
       )}
     </>
   );
-}
-
-/** The route's snapped endpoint for a place, or the place itself until the route is ready. */
-function snapped(place: Place | null, route: RouteState, end: "start" | "end"): LngLat | null {
-  if (!place) return null;
-  const coords = route.status === "ready" ? route.route.geometry.coordinates : [];
-  const c = end === "start" ? coords[0] : coords[coords.length - 1];
-  return c ? { lng: c[0]!, lat: c[1]! } : place;
 }
 
 function PanelSkeleton() {

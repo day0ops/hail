@@ -4,11 +4,19 @@ import { createRoot } from "react-dom/client";
 import { routeTree } from "./routeTree.gen";
 import "./styles.css";
 
-const router = createRouter({ routeTree });
+// Restores the trips list (data-scroll-restoration-id) when coming back from a ride.
+const router = createRouter({ routeTree, scrollRestoration: true });
 
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
+  }
+}
+
+declare module "@tanstack/history" {
+  interface HistoryState {
+    /** Set on a trip opened from the trips list, so its back control can return to the list's scroll position. */
+    fromList?: boolean;
   }
 }
 

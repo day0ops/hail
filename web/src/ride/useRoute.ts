@@ -51,3 +51,17 @@ export function useRoute(from: LngLat | null | undefined, to: LngLat | null | un
     return LOADING;
   }, [from, to, tooClose, data, error]);
 }
+
+/** The route's points to frame, or the given places until the route is ready. */
+export function routePoints(route: RouteState, fallback: (LngLat | null | undefined)[]): LngLat[] {
+  if (route.status === "ready") return route.route.geometry.coordinates.map(([lng, lat]) => ({ lng: lng!, lat: lat! }));
+  return fallback.filter((p): p is LngLat => !!p);
+}
+
+/** The route's snapped endpoint for a place, or the place itself until the route is ready. */
+export function snapped(place: LngLat | null, route: RouteState, end: "start" | "end"): LngLat | null {
+  if (!place) return null;
+  const coords = route.status === "ready" ? route.route.geometry.coordinates : [];
+  const c = end === "start" ? coords[0] : coords[coords.length - 1];
+  return c ? { lng: c[0]!, lat: c[1]! } : place;
+}

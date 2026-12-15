@@ -95,9 +95,9 @@ export function TopNav() {
         <Link to="/ride" className="nav__link" activeProps={{ "aria-current": "page" }}>
           Ride
         </Link>
-        <span className="nav__link" role="link" aria-disabled="true">
-          Trips <span className="nav__soon">Soon</span>
-        </span>
+        <Link to="/trips" className="nav__link" activeProps={{ "aria-current": "page" }}>
+          Trips
+        </Link>
       </nav>
       <div className="nav__spacer" />
       <button

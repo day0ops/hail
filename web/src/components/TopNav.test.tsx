@@ -19,12 +19,14 @@ vi.mock("../auth/AuthProvider", () => ({
 }));
 
 
-async function renderNav() {
+async function renderNav(path = "/ride") {
   const root = createRootRoute({ component: TopNav });
   const ride = createRoute({ getParentRoute: () => root, path: "/ride" });
+  const trips = createRoute({ getParentRoute: () => root, path: "/trips" });
+  const trip = createRoute({ getParentRoute: () => root, path: "/trips/$tripId" });
   const router = createRouter({
-    routeTree: root.addChildren([ride]),
-    history: createMemoryHistory({ initialEntries: ["/ride"] }),
+    routeTree: root.addChildren([ride, trips, trip]),
+    history: createMemoryHistory({ initialEntries: [path] }),
   });
   render(
     <ThemeProvider>
@@ -41,14 +43,21 @@ beforeEach(() => {
 });
 
 describe("TopNav", () => {
-  it("renders the brand, the active Ride link and a disabled Trips", async () => {
+  it("renders the brand and marks Ride active on /ride", async () => {
     await renderNav();
 
     expect(screen.getByRole("link", { name: "Hail" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Ride" })).toHaveAttribute("aria-current", "page");
-    const trips = screen.getByRole("link", { name: /Trips/ });
-    expect(trips).toHaveAttribute("aria-disabled", "true");
-    expect(trips).toHaveTextContent("Soon");
+    const trips = screen.getByRole("link", { name: "Trips" });
+    expect(trips).toHaveAttribute("href", "/trips");
+    expect(trips).not.toHaveAttribute("aria-current");
+  });
+
+  it.each(["/trips", "/trips/t1"])("marks Trips active on %s", async (path) => {
+    await renderNav(path);
+
+    expect(screen.getByRole("link", { name: "Trips" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Ride" })).not.toHaveAttribute("aria-current");
   });
 
   it("toggles the theme", async () => {

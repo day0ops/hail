@@ -1,5 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 
+/** Phone layout (bottom sheet instead of the floating panel); matches the breakpoint in styles.css. */
+export const PHONE_QUERY = "(max-width: 767px)";
+
 /** Whether the media query matches, kept in sync as the viewport changes. */
 export function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
