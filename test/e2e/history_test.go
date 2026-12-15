@@ -114,7 +114,7 @@ func TestHistoryRowAfterRide(t *testing.T) {
 	r := demoRider(t, 1)
 	c := connect(t)
 	tripID, _, fare := c.book(t, r)
-	final, _ := c.follow(t, r, tripID, rideDeadline, nil)
+	final, _ := c.follow(t, r, tripID, nil)
 	c.settled(t, r, final)
 
 	row := waitHistoryRow(t, r, tripID, func(h api.HistoryRide) bool {

@@ -3,7 +3,6 @@ import { HISTORY_PAGE_SIZE } from "../src/api/history";
 import {
   ensureSecondHistoryPage,
   historyFirstPage,
-  IDLE_WAIT_S,
   login,
   MARGIN_S,
   SCREENSHOTS,
@@ -12,8 +11,8 @@ import {
   watchPage,
 } from "./helpers";
 
-// Topping up history can wait out a leftover ride twice; the rest takes seconds.
-test.setTimeout((2 * IDLE_WAIT_S + 2 * MARGIN_S) * 1000);
+// Topping up history takes seconds unless it waits out a leftover ride, which extends the timeout itself.
+test.setTimeout(2 * MARGIN_S * 1000);
 
 test("lists past rides, loads more on scroll and shows a ride in full", async ({ page, rider, theme }, info) => {
   const seen = watchPage(page);

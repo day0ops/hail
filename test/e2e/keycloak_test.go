@@ -28,13 +28,13 @@ const (
 )
 
 // keycloakToken runs a direct grant for username against the public
-// hail-sim client, through baseURL (the gateway, or a Keycloak
+// hail-e2e client, through baseURL (the gateway, or a Keycloak
 // port-forward), and returns the access token.
 func keycloakToken(t *testing.T, baseURL, username, password string) string {
 	t.Helper()
 	form := url.Values{
 		"grant_type": {"password"},
-		"client_id":  {"hail-sim"},
+		"client_id":  {"hail-e2e"},
 		"username":   {username},
 		"password":   {password},
 	}
@@ -146,7 +146,7 @@ func jwksKids(t *testing.T, baseURL string) []string {
 }
 
 // TestKeycloakRealmImport asserts the realm import's seeded sim-rider-01
-// user can sign in through hail-sim with the issuer pinned by KC_HOSTNAME,
+// user can sign in through hail-e2e with the issuer pinned by KC_HOSTNAME,
 // and that after a Keycloak pod replacement the published signing keys are
 // unchanged and a token issued before the restart is still accepted by the
 // gateway -- proving the pinned signing key (and the realm's imported data

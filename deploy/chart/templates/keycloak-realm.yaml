@@ -71,8 +71,9 @@ to emit top-level "roles", "tier" and "guest" claims instead. */}}
   )
 }}
 
-{{/* Rider-facing clients (hail-web, hail-sim, hail-join) add the API
-audience, which the gateway requires; hail-admin tokens deliberately lack it. */}}
+{{/* Rider-facing clients (hail-web, hail-sim, hail-e2e, hail-join) add the
+API audience, which the gateway requires; hail-admin tokens deliberately lack
+it. hail-sim is rider-simulator's; the e2e suites use hail-e2e. */}}
 {{- $audienceMapper := dict
   "name" "api-audience"
   "protocol" "openid-connect"
@@ -111,6 +112,16 @@ ConfigMap. */}}
   )
   (dict
     "clientId" "hail-sim"
+    "enabled" true
+    "protocol" "openid-connect"
+    "publicClient" true
+    "standardFlowEnabled" false
+    "directAccessGrantsEnabled" true
+    "serviceAccountsEnabled" false
+    "protocolMappers" $riderClaimMappers
+  )
+  (dict
+    "clientId" "hail-e2e"
     "enabled" true
     "protocol" "openid-connect"
     "publicClient" true

@@ -230,7 +230,7 @@ func keyAbsent(ctx context.Context, kvb jetstream.KeyValue, key, heldBy string) 
 func waitIdle(t *testing.T, r rider, activeRides jetstream.KeyValue) {
 	t.Helper()
 	ctx := context.Background()
-	deadline := time.Now().Add(rideDeadline)
+	deadline := time.Now().Add(leftoverRideBound)
 	for time.Now().Before(deadline) {
 		tr, err := currentTrip(r)
 		if err == nil && (tr == nil || tr.State.Terminal()) {
@@ -243,7 +243,7 @@ func waitIdle(t *testing.T, r rider, activeRides jetstream.KeyValue) {
 		}
 		time.Sleep(5 * time.Second)
 	}
-	t.Fatalf("rider %s still has an active ride after %s; cancel it or wait for it to expire (active_rides TTL 30m)", r.username, rideDeadline)
+	t.Fatalf("rider %s still has an active ride after %s; cancel it or wait for it to expire (active_rides TTL 30m)", r.username, leftoverRideBound)
 }
 
 func eventually(t *testing.T, what string, timeout time.Duration, ok func() (bool, error)) {
@@ -346,46 +346,58 @@ const idleDriverNearPickupTimeout = 90 * time.Second
 // straight line, before booking proceeds.
 const idleDriverRadiusMeters = 2000.0
 
-// simMaxSpeedMPS mirrors the driver simulator's speed cap (maxSpeed in
-// services/driver-simulator/internal/fleet/pacing.go): no leg, however
-// long, is ever driven faster than this.
-const simMaxSpeedMPS = 25.0
-
 // pickupRoadFactor is the assumed worst-case ratio of road distance to
 // straight-line distance for a driver gated by idleDriverRadiusMeters:
 // close by straight line doesn't mean close by road when a freeway on-ramp
-// sits between the driver and pickup.
+// sits between the driver and pickup. It is deliberately not
+// sim.PickupRoadFactor, the typical ratio quotes use, so tuning the quote
+// can never shrink this budget.
 const pickupRoadFactor = 3.0
 
-// pickupLegBudget bounds the pickup leg: the farthest by road a driver
-// gated by idleDriverRadiusMeters can be, driven at the speed cap.
-// Multiplying by float64(time.Second) before converting to a Duration
-// keeps this exact at nanosecond precision, so an edit to the distance or
-// speed constants above can't make the conversion fail to compile over an
-// inexact quotient.
-const pickupLegBudget = time.Duration(idleDriverRadiusMeters * pickupRoadFactor / simMaxSpeedMPS * float64(time.Second))
+// legDuration bounds a leg of at most meters driven at speed, its paced
+// speed as published by every moving position. A leg paced below
+// sim.MaxSpeed meets its target exactly (or beats it at sim.MinSpeed), so
+// only a leg at the cap can take longer. Multiplying by float64(time.Second)
+// before converting keeps the result exact at nanosecond precision.
+func legDuration(meters, speed float64, target time.Duration) time.Duration {
+	if speed < sim.MaxSpeed {
+		return target
+	}
+	return time.Duration(meters / speed * float64(time.Second))
+}
+
+// pickupLegBudget bounds a pickup leg paced at speed: the farthest by road a
+// driver gated by idleDriverRadiusMeters can be. It is only as tight as
+// pickupRoadFactor's assumption.
+func pickupLegBudget(speed float64) time.Duration {
+	return legDuration(idleDriverRadiusMeters*pickupRoadFactor, speed, sim.PickupTarget)
+}
 
 // tripRoadDistanceMeters is pickup to dropoff's road distance, queried
 // directly from the osrm deployment the services themselves route through.
 // It is only used to size tripLegBudget.
 const tripRoadDistanceMeters = 2600.0
 
-// tripLegBudget bounds the trip leg once underway: the fixed route's road
-// distance at the speed cap, plus margin for the fleet's own job-scheduling
+// tripLegBudget bounds the trip leg once underway at speed: the fixed
+// route's road distance, plus margin for the fleet's own job-scheduling
 // latency (route fetch, phase transitions) on top of the raw drive time.
-// Computed at nanosecond precision for the same reason as pickupLegBudget.
-const tripLegBudget = time.Duration(tripRoadDistanceMeters/simMaxSpeedMPS*float64(time.Second)) + 30*time.Second
+func tripLegBudget(speed float64) time.Duration {
+	return legDuration(tripRoadDistanceMeters, speed, sim.TripTarget) + 30*time.Second
+}
 
 // dispatchOverhead covers everything in a ride besides driving: quoting,
 // booking, matching, dispatching and the arrive dwell.
 const dispatchOverhead = 1 * time.Minute
 
-// rideDeadline bounds how long a single ride (book to Completed) may take:
-// the worst-case pickup leg, the fixed trip leg, dispatch overhead, and a
-// margin for polling cadence and scheduling jitter. pickupLegBudget is only
-// as tight as pickupRoadFactor's assumption; widen that constant rather
-// than rideDeadline if it proves too optimistic.
-const rideDeadline = pickupLegBudget + tripLegBudget + dispatchOverhead + time.Minute
+// rideOverhead bounds a ride (book to Completed) before its legs' budgets
+// are added: dispatch overhead and a margin for polling cadence and
+// scheduling jitter.
+const rideOverhead = dispatchOverhead + time.Minute
+
+// leftoverRideBound bounds how long a ride left by an earlier run can take
+// to finish. Its legs' speeds aren't observed, so each is assumed driven at
+// sim.MaxSpeed, which every leg long enough to need the cap is.
+var leftoverRideBound = rideOverhead + pickupLegBudget(sim.MaxSpeed) + tripLegBudget(sim.MaxSpeed)
 
 // waitIdleDriverNearPickup waits for some idle driver_positions entry,
 // unheld by any trip, within idleDriverRadiusMeters of pickup, so a slow
@@ -461,26 +473,69 @@ func (c cluster) book(t *testing.T, r rider, opts ...func(*http.Request)) (tripI
 	return tripID, traceID, q.FareCents
 }
 
+// legSpeed returns the speed of driverID's latest position on tripID, if it
+// is in status and moving. Every moving position of a leg carries the leg's
+// paced speed; a driver waiting for its route or dwelling reports 0.
+func (c cluster) legSpeed(driverID, tripID, status string) (float64, bool) {
+	e, err := c.driverPositions.Get(context.Background(), driverID)
+	if err != nil {
+		return 0, false
+	}
+	var p sim.DriverPosition
+	if err := json.Unmarshal(e.Value(), &p); err != nil || p.TripID != tripID || p.Status != status || p.Speed <= 0 {
+		return 0, false
+	}
+	return p.Speed, true
+}
+
+// waitLegSpeed waits for driverID to publish its paced speed for tripID's
+// leg in status.
+func (c cluster) waitLegSpeed(t *testing.T, driverID, tripID, status string) float64 {
+	t.Helper()
+	var speed float64
+	eventually(t, fmt.Sprintf("driver %s %s speed", driverID, status), settleWindow, func() (bool, error) {
+		var ok bool
+		speed, ok = c.legSpeed(driverID, tripID, status)
+		return ok, fmt.Errorf("no moving %s position for trip %s", status, tripID)
+	})
+	return speed
+}
+
 // follow polls r's trip until it is Completed, calling onState once per
 // newly observed state with the trip as seen at that state, and returns the
-// completed trip and every state seen.
-func (c cluster) follow(t *testing.T, r rider, tripID string, within time.Duration, onState func(tripView)) (tripView, map[api.TripState]bool) {
+// completed trip and every state seen. The deadline starts at rideOverhead
+// and grows by each leg's budget once the driver publishes the leg's paced
+// speed. Time spent in onState doesn't count, since onState bounds its own
+// waits.
+func (c cluster) follow(t *testing.T, r rider, tripID string, onState func(tripView)) (tripView, map[api.TripState]bool) {
 	t.Helper()
 	seen := map[api.TripState]bool{}
+	budgeted := map[string]bool{}
 	var lastErr error
 	start := time.Now()
-	deadline := start.Add(within)
+	deadline := start.Add(rideOverhead)
 	for {
 		if time.Now().After(deadline) {
-			t.Fatalf("trip %s not Completed within %s, states seen: %v, last poll error: %v", tripID, within, seen, lastErr)
+			t.Fatalf("trip %s not Completed within %s, states seen: %v, last poll error: %v", tripID, deadline.Sub(start).Round(time.Second), seen, lastErr)
 		}
 		tr, err := currentTrip(r)
 		lastErr = err
+		if err == nil && tr != nil && tr.ID == tripID && tr.DriverID != "" {
+			for status, budget := range map[string]func(float64) time.Duration{sim.StatusEnroute: pickupLegBudget, sim.StatusOntrip: tripLegBudget} {
+				if speed, ok := c.legSpeed(tr.DriverID, tripID, status); ok && !budgeted[status] {
+					budgeted[status] = true
+					deadline = deadline.Add(budget(speed))
+					t.Logf("trip %s: %s leg paced at %.1f m/s, budget %s", tripID, status, speed, budget(speed).Round(time.Second))
+				}
+			}
+		}
 		if err == nil && tr != nil && tr.ID == tripID && !seen[tr.State] {
 			t.Logf("trip %s: %s after %s", tripID, tr.State, time.Since(start).Round(time.Second))
 			seen[tr.State] = true
 			if onState != nil {
+				began := time.Now()
 				onState(*tr)
+				deadline = deadline.Add(time.Since(began))
 			}
 			switch tr.State {
 			case api.TripCompleted:
@@ -576,7 +631,7 @@ func TestRideEndToEnd(t *testing.T) {
 	c := connect(t)
 	tripID, traceID, _ := c.book(t, r)
 
-	final, seen := c.follow(t, r, tripID, rideDeadline, nil)
+	final, seen := c.follow(t, r, tripID, nil)
 	for _, s := range []api.TripState{api.TripDriverAssigned, api.TripDriverArrived, api.TripInProgress} {
 		if !seen[s] {
 			t.Errorf("never observed state %s, states seen: %v", s, seen)
@@ -590,31 +645,18 @@ func TestRideEndToEnd(t *testing.T) {
 // pods to actually terminate after being scaled to 0.
 const podDeleteTimeout = 1 * time.Minute
 
-// outageArrivalTimeout bounds how long the outage test waits for the driver
-// to actually reach the dropoff with trip-service down, so the wait is tied
-// to the driver actually arriving rather than to a sleep sized for one
-// particular route and speed. Derived from tripLegBudget rather than a
-// separate literal, so it can't go stale if tripRoadDistanceMeters changes:
-// the driver is still driving the same fixed trip leg, just with
-// trip-service down for part of it.
-const outageArrivalTimeout = tripLegBudget + time.Minute
+// outageArrival bounds how long the outage test waits for the driver to
+// actually reach the dropoff with trip-service down, so the wait is tied to
+// the driver arriving rather than to a sleep sized for one particular route
+// and speed. It is the trip leg's budget at speed, plus a minute: the driver
+// is still driving the same fixed trip leg, just with trip-service down for
+// part of it.
+func outageArrival(speed float64) time.Duration { return tripLegBudget(speed) + time.Minute }
 
 // outageHold is extra time held past the driver's arrival at the dropoff,
 // so trip-service is restored only once a few more re-sent completes have
 // had a chance to hit the downed service.
 const outageHold = 10 * time.Second
-
-// outageCompleteBuffer is slack for a re-sent complete call to land and the
-// trip to show Completed once trip-service is restored.
-const outageCompleteBuffer = 30 * time.Second
-
-// outageFollowBudget bounds the whole outage test, from booking to
-// Completed: reaching InProgress (rideDeadline), the kubectl scale-down and
-// pod-delete wait (podDeleteTimeout), the driver reaching the dropoff
-// (outageArrivalTimeout) and the hold (outageHold), restoring and rolling
-// out trip-service (rolloutTimeout), then outageCompleteBuffer for the
-// completion to land.
-const outageFollowBudget = rideDeadline + podDeleteTimeout + outageArrivalTimeout + outageHold + rolloutTimeout + outageCompleteBuffer
 
 // TestRideSurvivesTripServiceOutage takes trip-service down while a trip is
 // InProgress and holds it down until the driver reaches the dropoff, so the
@@ -636,18 +678,19 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 
 	tripID, _, _ := c.book(t, r)
 	outageRan := false
-	final, _ := c.follow(t, r, tripID, outageFollowBudget, func(tr tripView) {
+	final, _ := c.follow(t, r, tripID, func(tr tripView) {
 		if tr.State != api.TripInProgress {
 			return
 		}
 		if tr.DriverID == "" {
 			t.Fatalf("trip %s has no assigned driver at InProgress (trip %+v)", tripID, tr)
 		}
+		arrival := outageArrival(c.waitLegSpeed(t, tr.DriverID, tripID, sim.StatusOntrip))
 		t.Log("scaling trip-service to 0")
 		kubectl(t, "-n", "rideshare", "scale", tripDeploy, "--replicas=0")
 		kubectl(t, "-n", "rideshare", "wait", "--for=delete", "pod", "-l", "app=trip-service", "--timeout="+podDeleteTimeout.String())
-		t.Logf("trip-service pods gone, waiting up to %s for the driver to reach the dropoff", outageArrivalTimeout)
-		c.waitDriverAtDropoff(t, tr.DriverID, tripID, outageArrivalTimeout)
+		t.Logf("trip-service pods gone, waiting up to %s for the driver to reach the dropoff", arrival.Round(time.Second))
+		c.waitDriverAtDropoff(t, tr.DriverID, tripID, arrival)
 		t.Logf("driver arrived, holding the outage %s more", outageHold)
 		time.Sleep(outageHold)
 		// The driver is parked at the dropoff still on this trip, so the

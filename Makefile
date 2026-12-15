@@ -92,10 +92,11 @@ down:
 	hack/down.sh
 
 # Needs `make up`; drives the deployed ride loop through the kgateway ingress.
-# -timeout comfortably exceeds twice the combined worst-case bound of both
-# tests (see rideDeadline/outageFollowBudget in test/e2e/ride_test.go), so a
-# real hang still fails through a bounded internal wait (and its own
-# t.Cleanup) rather than go test's own timeout killing the process first.
+# Ride budgets grow with each leg's published speed (see follow in
+# test/e2e/ride_test.go), and are largest for legs paced at the speed cap;
+# -timeout comfortably exceeds twice their combined bound, so a real hang
+# still fails through a bounded internal wait (and its own t.Cleanup)
+# rather than go test's own timeout killing the process first.
 e2e:
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 90m
 
@@ -105,11 +106,17 @@ e2e:
 # the guests it creates). Not part of `make e2e`, and never run alongside it:
 # both book rides as the same demo riders, and one rider can hold only one
 # active ride. Chromium is installed on first use; screenshots land in
-# web/e2e/screenshots/.
+# web/e2e/screenshots/. HAIL_FIXTURE_PASSWORD defaults to the release's
+# keycloak.testPasswords.fixture.
 PUBLIC_URL ?= http://localhost:8080
 
 e2e-ui: web-deps
 	cd web && npx playwright install chromium
+	if [ -z "$$HAIL_FIXTURE_PASSWORD" ]; then \
+		HAIL_FIXTURE_PASSWORD="$$(helm get values hail --kube-context "kind-$${CLUSTER_NAME:-hail}" -n "$${APP_NS:-rideshare}" --all -o json \
+			| sed -n 's/.*"fixture":"\([^"]*\)".*/\1/p')"; \
+		export HAIL_FIXTURE_PASSWORD; \
+	fi; \
 	cd web && PUBLIC_URL="$(PUBLIC_URL)" npx playwright test -c e2e/playwright.config.ts
 
 spike-up:

@@ -1,16 +1,16 @@
 import { expect, type Page } from "@playwright/test";
 import {
   ensureRiderIdle,
-  IDLE_WAIT_S,
   expectCarVisible,
   expectPickupVisible,
+  extendTimeout,
+  LegSpeeds,
   legSeconds,
   login,
   MARGIN_S,
   MATCH_S,
   MAX_ROAD_METERS,
   MAX_TRIP_METERS,
-  PACING,
   ridePanel,
   SCREENSHOTS,
   settled,
@@ -18,12 +18,9 @@ import {
   watchPage,
 } from "./helpers";
 
-// Ceilings from the simulator pacing; a passing run finishes each wait as soon as the stage shows.
-const PICKUP_S = legSeconds(MAX_ROAD_METERS, PACING.pickupTargetS) + MARGIN_S;
-const TRIP_S = legSeconds(MAX_TRIP_METERS, PACING.tripTargetS) + MARGIN_S;
-
-// Login, planning and quoting take seconds; clearing a leftover trip and the ride are bounded above.
-test.setTimeout((IDLE_WAIT_S + 60 + MATCH_S + PICKUP_S + PACING.dwellS + TRIP_S + MARGIN_S) * 1000);
+// Login, planning and quoting take seconds; matching, reading each leg's speed, the arrive dwell and payment are
+// bounded below. Clearing a leftover trip and driving each leg extend the timeout once their pace is published.
+test.setTimeout((60 + MATCH_S + 5 * MARGIN_S) * 1000);
 
 const METERS_PER_MILE = 1609.344;
 
@@ -81,18 +78,28 @@ test("books a ride and follows it to completion", async ({ page, rider, theme, i
   await expect(confirm).toBeEnabled();
   await stage("quote", "Your ride");
 
-  await confirm.click();
-  await expect(ridePanel(page).getByText("Driver arriving", { exact: true })).toBeVisible({ timeout: MATCH_S * 1000 });
-  await stage("arriving", "Driver arriving", { car: true, pickup: true });
+  // Ceilings from each leg's published pace; a passing run finishes each wait as soon as the stage shows.
+  const legs = await LegSpeeds.watch(rider);
+  try {
+    await confirm.click();
+    await expect(ridePanel(page).getByText("Driver arriving", { exact: true })).toBeVisible({ timeout: MATCH_S * 1000 });
+    await stage("arriving", "Driver arriving", { car: true, pickup: true });
 
-  await expect(ridePanel(page).getByText("Driver arrived", { exact: true })).toBeVisible({ timeout: PICKUP_S * 1000 });
-  // The arrived dwell is 3 s, shorter than waiting out the camera's re-frame.
-  await stage("arrived", "Driver arrived", { car: true, camera: false });
+    const pickupS = legSeconds(MAX_ROAD_METERS, await legs.speed("pickup"), "pickup") + MARGIN_S;
+    extendTimeout(pickupS);
+    await expect(ridePanel(page).getByText("Driver arrived", { exact: true })).toBeVisible({ timeout: pickupS * 1000 });
+    // The arrived dwell is 3 s, shorter than waiting out the camera's re-frame.
+    await stage("arrived", "Driver arrived", { car: true, camera: false });
 
-  await expect(ridePanel(page).getByText("On your way", { exact: true })).toBeVisible({ timeout: (PACING.dwellS + MARGIN_S) * 1000 });
-  await stage("in-trip", "On your way", { car: true });
+    await expect(ridePanel(page).getByText("On your way", { exact: true })).toBeVisible({ timeout: MARGIN_S * 1000 });
+    await stage("in-trip", "On your way", { car: true });
 
-  await expect(ridePanel(page).getByText("Trip complete", { exact: true })).toBeVisible({ timeout: TRIP_S * 1000 });
+    const tripS = legSeconds(MAX_TRIP_METERS, await legs.speed("trip"), "trip") + MARGIN_S;
+    extendTimeout(tripS);
+    await expect(ridePanel(page).getByText("Trip complete", { exact: true })).toBeVisible({ timeout: tripS * 1000 });
+  } finally {
+    legs.close();
+  }
   await expect(ridePanel(page).getByRole("status").filter({ hasText: "Paid" })).toBeVisible({ timeout: MARGIN_S * 1000 });
   await stage("completed", "Trip complete");
   await expect(ridePanel(page).getByRole("button", { name: "Book again" })).toBeInViewport({ ratio: 1 });

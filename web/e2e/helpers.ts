@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
+import type { DriverPosition, PositionEvent, RiderView } from "../src/ride/types";
 
 /** Per-project options: which demo rider logs in and which app theme is shown. */
 export interface RideOptions {
@@ -22,16 +22,23 @@ export const SCREENSHOTS = fileURLToPath(new URL("screenshots/", import.meta.url
 /** Where the suite points; `make e2e-ui` passes PUBLIC_URL through. */
 export const PUBLIC_URL = (process.env.PUBLIC_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
-/**
- * Simulator pacing, mirrored from services/driver-simulator/internal/fleet/pacing.go
- * (spec 6.7): a leg takes its target time unless it would need more than the
- * speed cap, then it takes distance / cap.
- */
-export const PACING = { pickupTargetS: 20, tripTargetS: 60, dwellS: 3, maxSpeedMps: 25 };
+/** Leg targets and speed cap, copied from pkg/sim/pacing.go. */
+const PACING = { pickupTargetS: 20, tripTargetS: 60, maxSpeedMps: 25 };
 
-/** Simulated seconds for a leg of this length. */
-export function legSeconds(meters: number, targetS: number): number {
-  return Math.max(targetS, meters / PACING.maxSpeedMps);
+/**
+ * Longest a leg of at most meters takes at speedMps, the paced speed every
+ * moving position of the leg publishes. A leg paced below the cap meets its
+ * target (or beats it at the minimum speed); only a leg at the cap takes longer.
+ */
+export function legSeconds(meters: number, speedMps: number, leg: "pickup" | "trip"): number {
+  if (speedMps < PACING.maxSpeedMps) return leg === "pickup" ? PACING.pickupTargetS : PACING.tripTargetS;
+  return Math.ceil(meters / speedMps);
+}
+
+/** Extends the running test's timeout by seconds, for a wait sized at runtime. */
+export function extendTimeout(seconds: number): void {
+  const info = test.info();
+  info.setTimeout(info.timeout + seconds * 1000);
 }
 
 /**
@@ -50,52 +57,115 @@ export const MARGIN_S = 30;
 /** Longest wait from booking to a matched driver. */
 export const MATCH_S = 30;
 
-/** Longest ensureRiderIdle can take: a leftover trip already in progress runs to its end. */
-export const IDLE_WAIT_S = legSeconds(MAX_TRIP_METERS, PACING.tripTargetS) + MARGIN_S;
-
-/** Reads the fixture password at runtime so it is never copied into the suite. */
+/** The fixture users' password; `make e2e-ui` reads it from the Helm release. */
 export function fixturePassword(): string {
-  const fromEnv = process.env.HAIL_FIXTURE_PASSWORD;
-  if (fromEnv) return fromEnv;
-  const values = readFileSync(new URL("../../deploy/chart/values.yaml", import.meta.url), "utf8");
-  const m = /^\s*testPasswords:\s*\n(?:\s+\w+:.*\n)*?\s+fixture:\s*"?([^"\n]+?)"?\s*$/m.exec(values);
-  if (!m?.[1]) throw new Error("keycloak.testPasswords.fixture not found in deploy/chart/values.yaml");
-  return m[1];
+  const pw = process.env.HAIL_FIXTURE_PASSWORD;
+  if (!pw) throw new Error("HAIL_FIXTURE_PASSWORD is not set; run the suite with `make e2e-ui`, which reads it from the hail release");
+  return pw;
 }
 
-/** A direct-grant token from the simulator client, for API housekeeping only; the UI logs in through Keycloak. */
+/** A direct-grant token from the e2e client, for API housekeeping only; the UI logs in through Keycloak. */
 async function apiToken(username: string): Promise<string> {
   const res = await fetch(`${PUBLIC_URL}/auth/realms/hail/protocol/openid-connect/token`, {
     method: "POST",
-    body: new URLSearchParams({ grant_type: "password", client_id: "hail-sim", username, password: fixturePassword() }),
+    body: new URLSearchParams({ grant_type: "password", client_id: "hail-e2e", username, password: fixturePassword() }),
   });
   if (!res.ok) throw new Error(`token for ${username}: HTTP ${res.status}`);
   return ((await res.json()) as { access_token: string }).access_token;
 }
 
-interface ActiveTrip {
-  id: string;
-  state: string;
+interface StreamEvent {
+  event: string;
+  data: unknown;
 }
 
-/** The rider's current trip from the first event of the rider stream. */
-async function currentTrip(token: string): Promise<ActiveTrip | null> {
-  const ctrl = new AbortController();
-  const res = await fetch(`${PUBLIC_URL}/api/query/me/stream`, { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal });
+/** The rider stream's events, from its snapshot on, until signal aborts. */
+async function* riderEvents(token: string, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+  const res = await fetch(`${PUBLIC_URL}/api/query/me/stream`, { headers: { Authorization: `Bearer ${token}` }, signal });
   if (!res.ok || !res.body) throw new Error(`rider stream: HTTP ${res.status}`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) throw new Error("rider stream closed before its snapshot");
-      buf += decoder.decode(value, { stream: true });
-      const m = /event: snapshot\r?\ndata: (.*)\r?\n/.exec(buf);
-      if (m) return (JSON.parse(m[1]!) as { trip: ActiveTrip | null }).trip;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("rider stream closed");
+    buf += decoder.decode(value, { stream: true });
+    for (let end = buf.search(/\r?\n\r?\n/); end >= 0; end = buf.search(/\r?\n\r?\n/)) {
+      const block = buf.slice(0, end);
+      buf = buf.slice(end).replace(/^\r?\n\r?\n/, "");
+      const event = /^event: (.*)$/m.exec(block)?.[1];
+      const data = /^data: (.*)$/m.exec(block)?.[1];
+      if (event && data !== undefined) yield { event, data: JSON.parse(data) };
     }
+  }
+}
+
+/** The rider's current trip and driver from the rider stream's snapshot. */
+async function riderView(token: string): Promise<RiderView> {
+  const ctrl = new AbortController();
+  try {
+    for await (const e of riderEvents(token, ctrl.signal)) {
+      if (e.event === "snapshot") return e.data as RiderView;
+    }
+    throw new Error("rider stream ended before its snapshot");
   } finally {
     ctrl.abort();
+  }
+}
+
+/**
+ * The paced speed of each leg of the rider's next ride, read from the rider
+ * stream as the driver publishes it. Create it before booking so no leg's
+ * first moving position is missed, and close it when the ride is over.
+ */
+export class LegSpeeds {
+  private readonly speeds: { pickup?: number; trip?: number } = {};
+  private readonly ctrl = new AbortController();
+  private error?: unknown;
+
+  private constructor(token: string) {
+    void this.read(token);
+  }
+
+  /** Starts watching username's rider stream. */
+  static async watch(username: string): Promise<LegSpeeds> {
+    return new LegSpeeds(await apiToken(username));
+  }
+
+  private async read(token: string): Promise<void> {
+    try {
+      for await (const e of riderEvents(token, this.ctrl.signal)) {
+        const p = e.event === "snapshot" ? (e.data as RiderView).driver : e.event === "position" ? (e.data as PositionEvent).position : undefined;
+        if (p) this.record(p);
+      }
+    } catch (err) {
+      if (!this.ctrl.signal.aborted) this.error = err;
+    }
+  }
+
+  private record(p: DriverPosition): void {
+    if (p.speed <= 0) return;
+    if (p.status === "enroute") this.speeds.pickup ??= p.speed;
+    if (p.status === "ontrip") this.speeds.trip ??= p.speed;
+  }
+
+  /** Waits for leg's paced speed in m/s, which its first moving position carries. */
+  async speed(leg: "pickup" | "trip"): Promise<number> {
+    await expect
+      .poll(
+        () => {
+          if (this.error) throw this.error;
+          return this.speeds[leg] ?? 0;
+        },
+        { message: `${leg} leg speed on the rider stream`, timeout: MARGIN_S * 1000 },
+      )
+      .toBeGreaterThan(0);
+    return this.speeds[leg]!;
+  }
+
+  /** Stops watching. */
+  close(): void {
+    this.ctrl.abort();
   }
 }
 
@@ -105,13 +175,15 @@ const CANCELLABLE = new Set(["Requested", "DriverAssigned", "DriverArrived"]);
 /**
  * Leaves the rider with no active trip, so a run that failed mid-ride cannot
  * wedge the next one: a trip that can still be cancelled is cancelled, and one
- * already in progress is waited out.
+ * already in progress is waited out at its published pace, extending the
+ * test's timeout to match.
  */
 export async function ensureRiderIdle(username: string): Promise<void> {
   const token = await apiToken(username);
-  const deadline = Date.now() + IDLE_WAIT_S * 1000;
+  let deadline: number | undefined;
+  let paced = false;
   for (;;) {
-    const trip = await currentTrip(token);
+    const { trip, driver } = await riderView(token);
     if (!trip || TERMINAL.has(trip.state)) return;
     if (CANCELLABLE.has(trip.state)) {
       const res = await fetch(`${PUBLIC_URL}/api/trips/rides/${encodeURIComponent(trip.id)}/cancel`, {
@@ -120,8 +192,17 @@ export async function ensureRiderIdle(username: string): Promise<void> {
       });
       // 409 means the trip moved on (started or ended) since the snapshot; look again.
       if (!res.ok && res.status !== 409) throw new Error(`cancel leftover trip ${trip.id}: HTTP ${res.status}`);
-    } else if (Date.now() > deadline) {
-      throw new Error(`rider ${username} still has trip ${trip.id} in ${trip.state}`);
+    } else {
+      const speed = driver?.status === "ontrip" ? driver.speed : 0;
+      if (deadline === undefined || (!paced && speed > 0)) {
+        // Until it publishes the leg's speed, the driver is about to start the leg or has just finished it.
+        const waitS = (speed > 0 ? legSeconds(MAX_TRIP_METERS, speed, "trip") : 0) + MARGIN_S;
+        extendTimeout(waitS);
+        deadline = Date.now() + waitS * 1000;
+        paced = speed > 0;
+      } else if (Date.now() > deadline) {
+        throw new Error(`rider ${username} still has trip ${trip.id} in ${trip.state}`);
+      }
     }
     await new Promise((r) => setTimeout(r, 1000));
   }

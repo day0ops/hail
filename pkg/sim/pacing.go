@@ -8,7 +8,9 @@ import (
 // Simulator pacing, shared by driver-simulator (which drives it),
 // trip-service (which estimates pickup ETAs from it) and the Go e2e suite.
 // The rider web app copies PickupTarget, TripTarget, MinSpeed and MaxSpeed
-// in web/src/ride/countdown.ts; keep it in sync.
+// in web/src/ride/countdown.ts, and the Playwright suite copies
+// PickupTarget, TripTarget and MaxSpeed in web/e2e/helpers.ts; keep them in
+// sync.
 const (
 	// TickInterval is the simulation step and the position write cadence
 	// for drivers on a trip.
