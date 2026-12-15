@@ -198,6 +198,31 @@ services:
       NATS_URL: "{{ tpl .Values.natsURL . }}"
       NATS_REPLICAS: "{{ .Values.nats.replicas }}"
       SEED_TIME_ZONE: "{{ .Values.history.seedTimeZone }}"
+  join:
+    ns: app
+    replicas: 1
+    # Singleton: the guest cap is enforced in-process, so two pods could
+    # overshoot it.
+    strategy: Recreate
+    adminPort: 9090
+    secretEnv:
+      HAIL_JOIN_CLIENT_SECRET: join-credentials
+      HAIL_ADMIN_CLIENT_SECRET: join-credentials
+    env:
+      ADMIN_PORT: "9090"
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
+      PUBLIC_URL: "{{ .Values.keycloak.publicURL }}"
+      KEYCLOAK_URL: "http://keycloak.{{ .Values.namespaces.infra }}:8080{{ .Values.keycloak.relativePath }}"
+      # Through the ingress, like rider-simulator, so guest tokens carry the
+      # public issuer the gateway expects.
+      KEYCLOAK_TOKEN_URL: "http://ingress.{{ .Release.Namespace }}{{ .Values.keycloak.relativePath }}/realms/hail/protocol/openid-connect/token"
+      HISTORY_ADMIN_URL: "http://history-service.{{ .Release.Namespace }}:9090"
+      GUEST_CAP: "100"
+      GUEST_TTL: "4h"
+      JOIN_RATE: "5"
+      JOIN_BURST: "10"
+      JANITOR_INTERVAL: "1m"
   payment:
     ns: app
     replicas: 1

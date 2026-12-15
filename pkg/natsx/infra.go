@@ -16,6 +16,7 @@ const (
 	DriverPositionsBucket   = "driver_positions"
 	DriverAssignmentsBucket = "driver_assignments"
 	ActiveRidesBucket       = "active_rides"
+	JoinBucket              = "join"
 )
 
 const (
@@ -68,6 +69,11 @@ func EnsureInfra(ctx context.Context, js jetstream.JetStream, replicas int) erro
 		{
 			Bucket:   ActiveRidesBucket,
 			TTL:      reservationTTL,
+			Replicas: replicas,
+		},
+		{
+			Bucket:   JoinBucket,
+			History:  1,
 			Replicas: replicas,
 		},
 	}

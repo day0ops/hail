@@ -280,11 +280,13 @@ func TestEnsureInfraIdempotent(t *testing.T) {
 	}
 
 	// driver_positions keeps a shorter TTL than the reservation buckets: it
-	// bounds a stale position, not a trip's reservations.
+	// bounds a stale position, not a trip's reservations. The join code
+	// never expires.
 	wantTTL := map[string]time.Duration{
 		natsx.DriverPositionsBucket:   10 * time.Minute,
 		natsx.DriverAssignmentsBucket: 30 * time.Minute,
 		natsx.ActiveRidesBucket:       30 * time.Minute,
+		natsx.JoinBucket:              0,
 	}
 	for bucket, want := range wantTTL {
 		kv, err := js.KeyValue(ctx, bucket)

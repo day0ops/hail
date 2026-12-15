@@ -79,6 +79,39 @@ spec:
       backendRefs:
         - name: history-service
           port: 80
+    # The ops-only join code; more specific than the public /api/join below.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/join/code
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt-ops
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /code
+      backendRefs:
+        - name: join
+          port: 80
+    # Public: guests have no token until they join.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/join
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: join
+          port: 80
     # SSE streams stay open indefinitely; Envoy's default 15s route timeout
     # would cut them, so these rules disable it. Heartbeats keep them alive.
     - matches:
