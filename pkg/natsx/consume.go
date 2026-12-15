@@ -38,9 +38,15 @@ const (
 // that sees every trips.* event from the start of RIDES, acks explicitly and
 // is redelivered without limit.
 func TripsDurableConfig(name string) jetstream.ConsumerConfig {
+	return RidesDurableConfig(name, "trips.*")
+}
+
+// RidesDurableConfig is TripsDurableConfig for any RIDES subjects matching
+// filters.
+func RidesDurableConfig(name string, filters ...string) jetstream.ConsumerConfig {
 	return jetstream.ConsumerConfig{
 		Durable:        name,
-		FilterSubjects: []string{"trips.*"},
+		FilterSubjects: filters,
 		DeliverPolicy:  jetstream.DeliverAllPolicy,
 		AckPolicy:      jetstream.AckExplicitPolicy,
 		AckWait:        DurableAckWait,

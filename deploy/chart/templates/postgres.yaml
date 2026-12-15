@@ -41,8 +41,7 @@ spec:
                   name: postgres-credentials
                   key: POSTGRES_PASSWORD
             # Keycloak's own database, created by Postgres's first-boot
-            # entrypoint. A second "history" database is P4's job -- no
-            # multi-database init script here.
+            # entrypoint.
             - name: POSTGRES_DB
               value: keycloak
             # Avoids the "lost+found" gotcha when a PVC is mounted straight

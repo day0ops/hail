@@ -116,12 +116,16 @@ defaultResources:
 
 # Per workload: ns is app, infra or external; app and version label the
 # pods; alias adds a second Service of that name; strategy sets the Deployment
-# update strategy type; env values are templates.
+# update strategy type; env values are templates; secretEnv maps an env var
+# to the Secret holding it under the same key; waitForDatabase holds the pod
+# until the database accepts a login, using the PGHOST, PGUSER, PGPASSWORD
+# and PGDATABASE keys of secretEnv.DATABASE_URL's Secret.
 services:
   trip-service:
     ns: app
     replicas: 2
-    secretEnv: [QUOTE_KEY]
+    secretEnv:
+      QUOTE_KEY: quote-key
     env:
       NATS_URL: "{{ tpl .Values.natsURL . }}"
       NATS_REPLICAS: "{{ .Values.nats.replicas }}"
@@ -182,6 +186,15 @@ services:
       NATS_REPLICAS: "{{ .Values.nats.replicas }}"
       MATCHING_URL: "http://matching.{{ .Release.Namespace }}"
       TRIP_URL: "http://trip-service.{{ .Release.Namespace }}"
+  history-service:
+    ns: app
+    replicas: 1
+    waitForDatabase: true
+    secretEnv:
+      DATABASE_URL: history-db
+    env:
+      NATS_URL: "{{ tpl .Values.natsURL . }}"
+      NATS_REPLICAS: "{{ .Values.nats.replicas }}"
   payment:
     ns: app
     replicas: 1

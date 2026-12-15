@@ -1,0 +1,89 @@
+{{- $infra := .Values.namespaces.infra }}
+{{- $password := include "hail.generatedSecretValue" (dict "ns" $infra "name" "history-db" "key" "PASSWORD") }}
+{{- $url := printf "postgres://history:%s@postgres.%s:5432/history?sslmode=disable" ($password | b64dec) $infra }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: history-db
+  namespace: {{ $infra }}
+type: Opaque
+data:
+  PASSWORD: {{ $password }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: history-db
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+# DATABASE_URL for the service; the PG* keys let its initContainer reach
+# the database without putting the password on a command line.
+data:
+  DATABASE_URL: {{ $url | b64enc }}
+  PGHOST: {{ printf "postgres.%s" $infra | b64enc }}
+  PGUSER: {{ "history" | b64enc }}
+  PGPASSWORD: {{ $password }}
+  PGDATABASE: {{ "history" | b64enc }}
+---
+# Creates the history role and database, or resyncs the role's password.
+# A plain Job, not a post-install hook: helm --wait would otherwise wait on
+# history-service, whose initContainer waits on this Job's database, before
+# running any post-install hook. The per-revision name reruns it on every
+# upgrade.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: history-db-init-{{ .Release.Revision }}
+  namespace: {{ $infra }}
+  labels:
+    app: history-db-init
+    app.kubernetes.io/part-of: hail
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: history-db-init
+        app.kubernetes.io/part-of: hail
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: {{ .Values.postgres.image }}
+          env:
+            - name: PGHOST
+              value: postgres
+            - name: PGUSER
+              value: {{ .Values.postgres.user | quote }}
+            - name: PGDATABASE
+              value: postgres
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_PASSWORD
+            - name: HISTORY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: history-db
+                  key: PASSWORD
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              tries=0
+              until pg_isready -q; do
+                tries=$((tries + 1))
+                if [ "$tries" -ge 90 ]; then echo "postgres not ready after 3m" >&2; exit 1; fi
+                echo waiting for postgres; sleep 2
+              done
+              psql -v ON_ERROR_STOP=1 <<'SQL'
+              \getenv history_password HISTORY_PASSWORD
+              SELECT 'CREATE ROLE history LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'history')\gexec
+              ALTER ROLE history WITH LOGIN PASSWORD :'history_password';
+              SELECT 'CREATE DATABASE history OWNER history' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'history')\gexec
+              SQL
+          resources:
+            {{- .Values.defaultResources | toYaml | nindent 12 }}

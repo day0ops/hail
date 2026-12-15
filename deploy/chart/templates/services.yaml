@@ -25,6 +25,22 @@ spec:
         app.kubernetes.io/part-of: hail
     spec:
       terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds | default 30 }}
+      {{- if $svc.waitForDatabase }}
+      initContainers:
+        # Holds the service back until its database exists and accepts its
+        # login, so startup migrations never race the database's creation.
+        - name: wait-for-database
+          image: {{ $.Values.postgres.image }}
+          envFrom:
+            - secretRef:
+                name: {{ required (printf "%s: waitForDatabase needs secretEnv.DATABASE_URL" $name) (index $svc.secretEnv "DATABASE_URL") }}
+          command:
+            - sh
+            - -c
+            - until pg_isready -q && psql -qtAc 'SELECT 1' >/dev/null; do echo waiting for the database; sleep 2; done
+          resources:
+            {{- $.Values.defaultResources | toYaml | nindent 12 }}
+      {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ $.Values.image.registry }}/hail-{{ $svc.app | default $name }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}
@@ -43,12 +59,12 @@ spec:
             - name: {{ $k }}
               value: {{ tpl $v $ | quote }}
             {{- end }}
-            {{- range $svc.secretEnv }}
-            - name: {{ . }}
+            {{- range $k, $secret := $svc.secretEnv }}
+            - name: {{ $k }}
               valueFrom:
                 secretKeyRef:
-                  name: quote-key
-                  key: {{ . }}
+                  name: {{ $secret }}
+                  key: {{ $k }}
             {{- end }}
           readinessProbe:
             httpGet:
