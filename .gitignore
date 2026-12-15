@@ -9,3 +9,4 @@ services/web/dist/*
 node_modules/
 web/e2e/screenshots/
 web/e2e/test-results/
+*.tsbuildinfo
