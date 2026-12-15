@@ -55,10 +55,13 @@ const shortlistOSRMTimeout = 2 * time.Second
 // etaMetric is matching_pickup_eta_seconds{version}, the real-world OSRM
 // pickup ETA for the chosen driver, observed whether or not OSRM
 // itself was reachable (the haversine fallback still reports an estimate).
+// Live pickup ETAs run from seconds to about 15 minutes; buckets up to
+// 30 min, each at most 1.5x the last, keep the mirror scenario's p50
+// meaningful across that range.
 var etaMetric = promauto.NewHistogramVec(prometheus.HistogramOpts{
 	Name:    "matching_pickup_eta_seconds",
 	Help:    "Pickup ETA, in seconds, for the driver matching chose.",
-	Buckets: prometheus.LinearBuckets(30, 30, 10),
+	Buckets: []float64{30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800},
 }, []string{"version"})
 
 // server holds matching's dependencies.
