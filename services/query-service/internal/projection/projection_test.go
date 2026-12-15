@@ -299,3 +299,24 @@ func TestRiderStopsSeeingDriverAfterTerminal(t *testing.T) {
 	default:
 	}
 }
+
+// TestTripViewCarriesGuest checks that RideRequested's guest flag reaches the
+// view, and that an older event without the field reads as a non-guest.
+func TestTripViewCarriesGuest(t *testing.T) {
+	p := projection.New()
+	p.Apply(env(t, "t1", 1, events.RideRequested, events.RideRequestedData{
+		RiderID: "r1", RiderTier: "standard", Guest: true, FareCents: 1500, Currency: "USD", PricingVersion: "v1",
+	}, t0))
+	if got := tripOf(t, p, "r1"); !got.Guest {
+		t.Errorf("guest trip: Guest = false, want true")
+	}
+
+	legacy := events.Envelope{
+		ID: "e2", Type: events.RideRequested, AggregateID: "t2", Version: 1, OccurredAt: t0,
+		Data: []byte(`{"riderId":"r2","riderTier":"standard","fareCents":1500,"currency":"USD","pricingVersion":"v1"}`),
+	}
+	p.Apply(legacy)
+	if got := tripOf(t, p, "r2"); got.Guest {
+		t.Errorf("legacy trip: Guest = true, want false")
+	}
+}

@@ -70,9 +70,10 @@ type invalidator interface {
 	Invalidate(riderIndex int, rejectedAuthorization string)
 }
 
-// DirectIdentity sets the x-rider-id/x-rider-tier headers directly, for
-// calling services without a gateway. The id is the rider's realm subject.
-// Rider N (1-based) is beta when N is divisible by 3.
+// DirectIdentity sets the x-rider-id/x-rider-tier/x-rider-guest headers
+// directly, for calling services without a gateway. The id is the rider's
+// realm subject. Rider N (1-based) is beta when N is divisible by 3; no
+// simulated rider is a guest.
 type DirectIdentity struct{}
 
 // Apply implements Identity.
@@ -83,6 +84,7 @@ func (DirectIdentity) Apply(req *http.Request, riderIndex int) error {
 		tier = "beta"
 	}
 	httpx.WithRider(req, httpx.Rider{ID: riderUUID(n), Tier: tier})
+	req.Header.Set(httpx.RiderGuestHeader, "false")
 	return nil
 }
 

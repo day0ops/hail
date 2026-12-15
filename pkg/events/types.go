@@ -40,6 +40,7 @@ type DriverProfile struct {
 type TripSummary struct {
 	RiderID        string         `json:"riderId"`
 	RiderTier      string         `json:"riderTier"`
+	Guest          bool           `json:"guest"`
 	Pickup         Place          `json:"pickup"`
 	Dropoff        Place          `json:"dropoff"`
 	FareCents      int64          `json:"fareCents"`
@@ -54,10 +55,12 @@ type TripSummary struct {
 	DistanceMeters int64          `json:"distanceMeters"`
 }
 
-// RideRequestedData is the RideRequested payload.
+// RideRequestedData is the RideRequested payload. Guest is the gateway's
+// guest claim; events written before it existed decode as false.
 type RideRequestedData struct {
 	RiderID        string `json:"riderId"`
 	RiderTier      string `json:"riderTier"`
+	Guest          bool   `json:"guest"`
 	Pickup         Place  `json:"pickup"`
 	Dropoff        Place  `json:"dropoff"`
 	FareCents      int64  `json:"fareCents"`

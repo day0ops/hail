@@ -88,12 +88,18 @@ for gw in ingress waypoint; do
   kubectl --context "$CONTEXT" -n "$APP_NS" wait "deploy/$gw" --for=condition=Available --timeout=180s
 done
 
-kubectl --context "$CONTEXT" get pods -A -l app.kubernetes.io/part-of=hail
-echo "Hail is up in kind cluster '$CLUSTER_NAME'."
 fixture_pw="$(helm get values "$RELEASE" --kube-context "$CONTEXT" --namespace "$APP_NS" --all --output json \
   | sed -n 's/.*"fixture":"\([^"]*\)".*/\1/p')"
+if [[ -z "$fixture_pw" ]]; then
+  echo "ERROR: keycloak.testPasswords.fixture is not set in release '$RELEASE'." >&2
+  exit 1
+fi
+check_realm_claim http://localhost:8080/auth demo-rider-1 "$fixture_pw" guest
+
+kubectl --context "$CONTEXT" get pods -A -l app.kubernetes.io/part-of=hail
+echo "Hail is up in kind cluster '$CLUSTER_NAME'."
 echo "Kiali: http://localhost:8081/kiali"
 echo "Jaeger: http://localhost:8082"
 echo "Keycloak: http://localhost:8080/auth/realms/hail (admin console: http://localhost:8080/auth/admin, user: admin)"
-echo "Demo logins (local-only fixtures): demo-rider-1, demo-rider-2, ops / ${fixture_pw:-<see keycloak.testPasswords.fixture>}"
+echo "Demo logins (local-only fixtures): demo-rider-1, demo-rider-2, ops / ${fixture_pw}"
 echo "Admin password: kubectl --context $CONTEXT -n rideshare-infra get secret keycloak-credentials -o jsonpath='{.data.KEYCLOAK_ADMIN_PASSWORD}' | base64 -d"

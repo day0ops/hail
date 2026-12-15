@@ -23,9 +23,9 @@ spammer, group-0003 = ops, group-0004 = e2e test fixtures, e.g. sim-rider-03 is
 {{- $simPw := .Values.keycloak.testPasswords.simRider }}
 {{- $fixturePw := .Values.keycloak.testPasswords.fixture }}
 
-{{/* Flat tier/roles claims: Keycloak's default role claim is nested
-(realm_access.roles), so every client gets its own copy of these two
-mappers to emit top-level "tier" and "roles" claims instead. */}}
+{{/* Flat roles/tier/guest claims: Keycloak's default role claim is nested
+(realm_access.roles), so every client gets its own copy of these mappers
+to emit top-level "roles", "tier" and "guest" claims instead. */}}
 {{- $flatClaimMappers := list
   (dict
     "name" "realm-roles-flat"
@@ -55,10 +55,24 @@ mappers to emit top-level "tier" and "roles" claims instead. */}}
       "userinfo.token.claim" "true"
     )
   )
+  (dict
+    "name" "guest-attribute"
+    "protocol" "openid-connect"
+    "protocolMapper" "oidc-usermodel-attribute-mapper"
+    "consentRequired" false
+    "config" (dict
+      "user.attribute" "guest"
+      "claim.name" "guest"
+      "jsonType.label" "String"
+      "access.token.claim" "true"
+      "id.token.claim" "true"
+      "userinfo.token.claim" "true"
+    )
+  )
 }}
 
-{{/* Rider-facing clients (hail-sim, hail-web) add the API audience, which
-the gateway requires; hail-join/hail-admin tokens deliberately lack it. */}}
+{{/* Rider-facing clients (hail-web, hail-sim, hail-join) add the API
+audience, which the gateway requires; hail-admin tokens deliberately lack it. */}}
 {{- $audienceMapper := dict
   "name" "api-audience"
   "protocol" "openid-connect"
@@ -116,7 +130,7 @@ ConfigMap. */}}
     "directAccessGrantsEnabled" true
     "serviceAccountsEnabled" false
     "attributes" (dict "access.token.lifespan" "300")
-    "protocolMappers" $flatClaimMappers
+    "protocolMappers" $riderClaimMappers
   )
   (dict
     "clientId" "hail-admin"
@@ -144,7 +158,7 @@ ConfigMap. */}}
   "enabled" true
   "emailVerified" true
   "requiredActions" (list)
-  "attributes" (dict "tier" (list $tier))
+  "attributes" (dict "tier" (list $tier) "guest" (list "false"))
   "credentials" (list (dict "type" "password" "value" $simPw "temporary" false))
 ) }}
 {{- end }}
@@ -156,7 +170,7 @@ ConfigMap. */}}
     "enabled" true
     "emailVerified" true
     "requiredActions" (list)
-    "attributes" (dict "tier" (list "beta"))
+    "attributes" (dict "tier" (list "beta") "guest" (list "false"))
     "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
   )
   (dict
@@ -165,7 +179,7 @@ ConfigMap. */}}
     "enabled" true
     "emailVerified" true
     "requiredActions" (list)
-    "attributes" (dict "tier" (list "standard"))
+    "attributes" (dict "tier" (list "standard") "guest" (list "false"))
     "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
   )
 }}
@@ -176,7 +190,7 @@ ConfigMap. */}}
   "enabled" true
   "emailVerified" true
   "requiredActions" (list)
-  "attributes" (dict "tier" (list "standard"))
+  "attributes" (dict "tier" (list "standard") "guest" (list "false"))
   "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
 }}
 
@@ -186,7 +200,7 @@ ConfigMap. */}}
   "enabled" true
   "emailVerified" true
   "requiredActions" (list)
-  "attributes" (dict "tier" (list "standard"))
+  "attributes" (dict "tier" (list "standard") "guest" (list "false"))
   "realmRoles" (list "ops")
   "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
 }}
@@ -210,6 +224,7 @@ not either, or the Admin API returns 401). */}}
   "enabled" true
   "emailVerified" true
   "requiredActions" (list)
+  "attributes" (dict "guest" (list "false"))
   "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
 }}
 

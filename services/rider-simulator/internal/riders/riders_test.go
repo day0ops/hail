@@ -97,6 +97,9 @@ func TestDirectIdentity(t *testing.T) {
 		if got := req.Header.Get("x-rider-tier"); got != c.tier {
 			t.Errorf("idx %d tier = %q, want %q", c.idx, got, c.tier)
 		}
+		if got := req.Header.Get("x-rider-guest"); got != "false" {
+			t.Errorf("idx %d guest = %q, want %q", c.idx, got, "false")
+		}
 	}
 }
 

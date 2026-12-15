@@ -1,7 +1,8 @@
 {{- $payload := "metadata.filter_metadata['envoy.filters.http.jwt_authn']['payload']" }}
-{{- /* claimsToHeaders skips absent claims, so requiring a valid tier
-guarantees every x-rider-tier a backend sees came from a token. */}}
-{{- $tierRule := printf "'tier' in %s && %s['tier'] in ['standard', 'beta']" $payload $payload }}
+{{- /* claimsToHeaders skips absent claims, so requiring a valid tier and
+guest guarantees every x-rider-tier and x-rider-guest a backend sees came
+from a token. */}}
+{{- $identityRule := printf "'tier' in %s && %s['tier'] in ['standard', 'beta'] && 'guest' in %s && %s['guest'] in ['true', 'false']" $payload $payload $payload $payload }}
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: GatewayExtension
 metadata:
@@ -21,6 +22,8 @@ spec:
             header: x-rider-id
           - name: tier
             header: x-rider-tier
+          - name: guest
+            header: x-rider-guest
         jwks:
           remote:
             url: http://keycloak.{{ .Values.namespaces.infra }}.svc.cluster.local:8080{{ .Values.keycloak.relativePath }}/realms/hail/protocol/openid-connect/certs
@@ -43,7 +46,7 @@ spec:
   rbac:
     policy:
       matchExpressions:
-        - "{{ $tierRule }}"
+        - "{{ $identityRule }}"
 ---
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: TrafficPolicy
@@ -62,4 +65,4 @@ spec:
         # One expression: separate expressions may be evaluated as
         # alternatives, not both.
         # 'in', not .contains(): the latter fails CEL evaluation on a list.
-        - "({{ $tierRule }}) && 'ops' in {{ $payload }}['roles']"
+        - "({{ $identityRule }}) && 'ops' in {{ $payload }}['roles']"

@@ -155,17 +155,7 @@ func getQuote(t *testing.T, h http.Handler, riderID string) contract.QuoteRespon
 // it doesn't return 200.
 func bookTrip(t *testing.T, h http.Handler, riderID, tripID string) trip.Trip {
 	t.Helper()
-	q := getQuote(t, h, riderID)
-	body := fmt.Sprintf(`{"tripId":%q,"quoteToken":%q}`, tripID, q.QuoteToken)
-	rec := do(t, h, http.MethodPost, "/rides", body, riderID)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("book status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	var tp trip.Trip
-	if err := json.Unmarshal(rec.Body.Bytes(), &tp); err != nil {
-		t.Fatalf("decode booked trip: %v", err)
-	}
-	return tp
+	return bookWithGuest(t, h, riderID, tripID, "")
 }
 
 // seedDriver writes a driver_positions entry so assign has a profile to copy.
@@ -895,5 +885,84 @@ func TestConcurrentCommandsConflict(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("want 1 DriverArrived event, got %d", count)
+	}
+}
+
+// bookWithGuest books tripID for riderID with a fresh quote, sending guest as
+// x-rider-guest when non-empty, and fails the test unless it returns 200.
+func bookWithGuest(t *testing.T, h http.Handler, riderID, tripID, guest string) trip.Trip {
+	t.Helper()
+	q := getQuote(t, h, riderID)
+	body := fmt.Sprintf(`{"tripId":%q,"quoteToken":%q}`, tripID, q.QuoteToken)
+	req := httptest.NewRequest(http.MethodPost, "/rides", strings.NewReader(body))
+	req.Header.Set("x-rider-id", riderID)
+	if guest != "" {
+		req.Header.Set("x-rider-guest", guest)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("book status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var tp trip.Trip
+	if err := json.Unmarshal(rec.Body.Bytes(), &tp); err != nil {
+		t.Fatalf("decode booked trip: %v", err)
+	}
+	return tp
+}
+
+// TestBookCarriesGuestFlag checks that x-rider-guest: true lands on
+// RideRequested, the booked trip, and the terminal event's summary.
+func TestBookCarriesGuestFlag(t *testing.T) {
+	env := newTestEnv(t)
+	h := env.handler()
+
+	booked := bookWithGuest(t, h, "rider-guest", "trip-guest", "true")
+	if !booked.Guest {
+		t.Errorf("booked trip Guest = false, want true")
+	}
+
+	rec := do(t, h, http.MethodPost, "/rides/trip-guest/cancel", `{}`, "rider-guest")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	evs := env.loadEvents(t, "trip-guest")
+	if len(evs) != 2 {
+		t.Fatalf("want 2 events, got %d", len(evs))
+	}
+	requested, err := events.Decode[events.RideRequestedData](evs[0])
+	if err != nil {
+		t.Fatalf("decode RideRequested: %v", err)
+	}
+	if !requested.Guest {
+		t.Errorf("RideRequested.Guest = false, want true")
+	}
+	cancelled, err := events.Decode[events.RideCancelledData](evs[1])
+	if err != nil {
+		t.Fatalf("decode RideCancelled: %v", err)
+	}
+	if !cancelled.Summary.Guest {
+		t.Errorf("RideCancelled summary Guest = false, want true")
+	}
+}
+
+// TestBookMissingGuestHeaderIsFalse checks that a booking without
+// x-rider-guest records a non-guest trip.
+func TestBookMissingGuestHeaderIsFalse(t *testing.T) {
+	env := newTestEnv(t)
+	h := env.handler()
+
+	booked := bookWithGuest(t, h, "rider-no-guest", "trip-no-guest", "")
+	if booked.Guest {
+		t.Errorf("booked trip Guest = true, want false")
+	}
+	evs := env.loadEvents(t, "trip-no-guest")
+	requested, err := events.Decode[events.RideRequestedData](evs[0])
+	if err != nil {
+		t.Fatalf("decode RideRequested: %v", err)
+	}
+	if requested.Guest {
+		t.Errorf("RideRequested.Guest = true, want false")
 	}
 }

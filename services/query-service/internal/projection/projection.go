@@ -29,6 +29,7 @@ type TripView struct {
 	ID             string                `json:"id"`
 	RiderID        string                `json:"riderId"`
 	RiderTier      string                `json:"riderTier"`
+	Guest          bool                  `json:"guest"`
 	Pickup         events.Place          `json:"pickup"`
 	Dropoff        events.Place          `json:"dropoff"`
 	FareCents      int64                 `json:"fareCents"`
@@ -157,7 +158,7 @@ func (p *Projection) applyRequested(e events.Envelope) {
 	}
 	at := e.OccurredAt
 	t := TripView{
-		ID: e.AggregateID, RiderID: d.RiderID, RiderTier: d.RiderTier,
+		ID: e.AggregateID, RiderID: d.RiderID, RiderTier: d.RiderTier, Guest: d.Guest,
 		Pickup: d.Pickup, Dropoff: d.Dropoff, FareCents: d.FareCents,
 		Currency: d.Currency, PricingVersion: d.PricingVersion,
 		State: api.TripRequested, Version: e.Version, RequestedAt: &at,

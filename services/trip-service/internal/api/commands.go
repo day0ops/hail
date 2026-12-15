@@ -74,6 +74,21 @@ func riderFrom(w http.ResponseWriter, r *http.Request) (httpx.Rider, bool) {
 	return rider, true
 }
 
+// guestFrom reads x-rider-guest, writing 400 when it is neither "true" nor
+// "false", and reports whether the handler should go on. An absent header
+// means a non-guest: the gateway always sets it, so only direct callers omit it.
+func guestFrom(w http.ResponseWriter, r *http.Request) (guest, ok bool) {
+	switch v := r.Header.Get(httpx.RiderGuestHeader); v {
+	case "", "false":
+		return false, true
+	case "true":
+		return true, true
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_identity", "x-rider-guest must be true or false")
+		return false, false
+	}
+}
+
 // opsQuoteEvent is the ops.quote telemetry payload.
 type opsQuoteEvent struct {
 	Version string `json:"version"`
@@ -157,6 +172,10 @@ func (s *Server) handleBook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	guest, ok := guestFrom(w, r)
+	if !ok {
+		return
+	}
 
 	var body contract.BookRequest
 	if err := httpx.ReadJSON(r, &body); err != nil {
@@ -211,6 +230,7 @@ func (s *Server) handleBook(w http.ResponseWriter, r *http.Request) {
 	data := events.RideRequestedData{
 		RiderID:        rider.ID,
 		RiderTier:      claims.RiderTier,
+		Guest:          guest,
 		Pickup:         claims.Pickup,
 		Dropoff:        claims.Dropoff,
 		FareCents:      claims.FareCents,

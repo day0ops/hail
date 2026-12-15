@@ -40,6 +40,7 @@ type Trip struct {
 	ID             string                `json:"id"`
 	RiderID        string                `json:"riderId"`
 	RiderTier      string                `json:"riderTier"`
+	Guest          bool                  `json:"guest"`
 	Pickup         events.Place          `json:"pickup"`
 	Dropoff        events.Place          `json:"dropoff"`
 	FareCents      int64                 `json:"fareCents"`
@@ -136,6 +137,7 @@ func Fold(evs []events.Envelope) (Trip, error) {
 			t.ID = e.AggregateID
 			t.RiderID = data.RiderID
 			t.RiderTier = data.RiderTier
+			t.Guest = data.Guest
 			t.Pickup = data.Pickup
 			t.Dropoff = data.Dropoff
 			t.FareCents = data.FareCents
@@ -186,6 +188,7 @@ func (t Trip) Summary(endedAt time.Time, distanceM int64) events.TripSummary {
 	return events.TripSummary{
 		RiderID:        t.RiderID,
 		RiderTier:      t.RiderTier,
+		Guest:          t.Guest,
 		Pickup:         t.Pickup,
 		Dropoff:        t.Dropoff,
 		FareCents:      t.FareCents,

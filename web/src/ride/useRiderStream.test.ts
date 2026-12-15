@@ -13,6 +13,7 @@ function trip(state: TripView["state"], version: number, id = "t1"): TripView {
     id,
     riderId: "r1",
     riderTier: "beta",
+    guest: false,
     pickup: { lat: 1, lng: 2, label: "A" },
     dropoff: { lat: 3, lng: 4, label: "B" },
     fareCents: 1200,

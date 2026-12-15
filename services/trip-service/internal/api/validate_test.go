@@ -162,3 +162,22 @@ func TestInvalidRiderID(t *testing.T) {
 		}
 	}
 }
+
+// TestBookInvalidGuestHeaderRejected checks that an x-rider-guest other than
+// "true" or "false" is rejected 400 invalid_identity before any NATS call.
+func TestBookInvalidGuestHeaderRejected(t *testing.T) {
+	h := unauthenticatedServer().Handler()
+	for _, guest := range []string{"TRUE", "1", "yes", "true,true", " "} {
+		req := httptest.NewRequest(http.MethodPost, "/rides", bytes.NewReader([]byte(`{"tripId":"t1","quoteToken":"x"}`)))
+		req.Header.Set("x-rider-id", "rider-1")
+		req.Header.Set("x-rider-guest", guest)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("guest %q: status = %d, want 400, body = %s", guest, rec.Code, rec.Body.String())
+		}
+		if !bytes.Contains(rec.Body.Bytes(), []byte("invalid_identity")) {
+			t.Errorf("guest %q: body = %s, want invalid_identity code", guest, rec.Body.String())
+		}
+	}
+}

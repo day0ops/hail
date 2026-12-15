@@ -81,3 +81,38 @@ ensure_cluster() {
   echo "Creating kind cluster '$CLUSTER_NAME' (node image: $KIND_NODE_IMAGE)..."
   kind create cluster --name "$CLUSTER_NAME" --image "$KIND_NODE_IMAGE" --config "$REPO_ROOT/hack/kind.yaml"
 }
+
+# check_realm_claim KEYCLOAK_URL USER PASSWORD CLAIM
+# Fails unless a hail-sim direct-grant token for USER carries CLAIM. Keycloak
+# imports the realm only when it does not exist, so an upgraded cluster keeps
+# the realm from an older chart and the gateway rejects its tokens. The
+# password goes over stdin and the token is never printed.
+check_realm_claim() {
+  local url="$1" user="$2" password="$3" claim="$4" response status token payload claims
+  local fresh="Run 'make down && make up' for a fresh realm import."
+  if ! response="$(printf '%s' "$password" | curl -sS --retry 5 --retry-connrefused --retry-delay 2 \
+    -w '\n%{http_code}' \
+    -d grant_type=password -d client_id=hail-sim \
+    --data-urlencode "username=$user" --data-urlencode "password@-" \
+    "$url/realms/hail/protocol/openid-connect/token")"; then
+    echo "ERROR: could not reach Keycloak at $url to check the hail realm." >&2
+    return 1
+  fi
+  status="${response##*$'\n'}"
+  if [[ "$status" != "200" ]]; then
+    echo "ERROR: Keycloak refused a hail-sim token for '$user' (HTTP $status); the hail realm may predate this chart. $fresh" >&2
+    return 1
+  fi
+  token="$(printf '%s' "${response%$'\n'*}" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+  payload="${token#*.}"
+  payload="$(printf '%s' "${payload%%.*}" | tr '_-' '/+')"
+  case $(( ${#payload} % 4 )) in
+    2) payload+="==" ;;
+    3) payload+="=" ;;
+  esac
+  claims="$(printf '%s' "$payload" | base64 -d 2>/dev/null || true)"
+  if [[ "$claims" != *"\"$claim\":"* ]]; then
+    echo "ERROR: tokens from the hail realm lack the '$claim' claim the gateway requires, so every signed-in request gets 403; the realm predates this chart. $fresh" >&2
+    return 1
+  fi
+}

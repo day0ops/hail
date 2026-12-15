@@ -35,6 +35,7 @@ export interface TripView {
   id: string;
   riderId: string;
   riderTier: string;
+  guest: boolean;
   pickup: Place;
   dropoff: Place;
   fareCents: number;

@@ -22,6 +22,9 @@ const (
 	riderIDHeader   = "x-rider-id"
 	riderTierHeader = "x-rider-tier"
 
+	// RiderGuestHeader carries the gateway's guest claim, "true" or "false".
+	RiderGuestHeader = "x-rider-guest"
+
 	// maxBodyBytes bounds a request body ReadJSON will decode, so a service
 	// can't be made to buffer an unbounded request in memory.
 	maxBodyBytes = 1 << 20 // 1 MiB

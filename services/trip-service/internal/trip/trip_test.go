@@ -18,7 +18,7 @@ var (
 
 func sampleRequest() events.RideRequestedData {
 	return events.RideRequestedData{
-		RiderID: "rider-1", RiderTier: "gold",
+		RiderID: "rider-1", RiderTier: "gold", Guest: true,
 		Pickup: pickup, Dropoff: dropoff,
 		FareCents: 1250, Currency: "USD", PricingVersion: "v1",
 	}
@@ -328,6 +328,9 @@ func TestCancelByNonOwnerChecksOwnershipBeforeState(t *testing.T) {
 // regardless of which terminal event produced it.
 func assertSummary(t *testing.T, s events.TripSummary, tr trip.Trip, wantEndedAt time.Time, wantDistance int64, wantDriver bool) {
 	t.Helper()
+	if !tr.Guest || !s.Guest {
+		t.Errorf("Guest: trip %v, summary %v, want both true from sampleRequest", tr.Guest, s.Guest)
+	}
 	if s.FareCents != tr.FareCents {
 		t.Errorf("Summary.FareCents = %d, want %d", s.FareCents, tr.FareCents)
 	}
