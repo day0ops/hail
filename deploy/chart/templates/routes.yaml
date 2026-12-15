@@ -190,6 +190,27 @@ spec:
       backendRefs:
         - name: query-service
           port: 80
+    # The console's live feed is an SSE stream, like the query streams above.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/ops/feed
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt-ops
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /feed
+      backendRefs:
+        - name: ops-api
+          port: 80
+      timeouts:
+        request: 0s
     # Above ops-api's 60 s step timeout; Envoy's 15 s default would cut
     # longer steps such as rogue probes and reset.
     - matches:

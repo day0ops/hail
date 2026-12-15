@@ -170,3 +170,19 @@ func TestTransportLeavesCallerRequestUnmodified(t *testing.T) {
 		t.Errorf("caller's request X-Custom header = %q, want %q", got, "value")
 	}
 }
+
+// TestTraceID checks that TraceID extracts the trace id from a valid
+// traceparent and returns "" for a missing or malformed one.
+func TestTraceID(t *testing.T) {
+	cases := map[string]string{
+		testTraceParent:    "4bf92f3577b34da6a3ce929d0e0e4736",
+		"":                 "",
+		"00-short-00f0-01": "",
+	}
+	for in, want := range cases {
+		get := func(string) string { return in }
+		if got := TraceID(get); got != want {
+			t.Errorf("TraceID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

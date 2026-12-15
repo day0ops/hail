@@ -59,6 +59,17 @@ type Action interface {
 	Undo(ctx context.Context, scenario string) error
 }
 
+// StepPublisher announces applied and reverted steps. It is best effort
+// and reports nothing back, so a failed publish never fails a step.
+type StepPublisher interface {
+	// PublishStep announces scenario at step, 0 when reverted, labeled
+	// label.
+	PublishStep(ctx context.Context, scenario string, step int, label string)
+}
+
+// RevertedLabel labels the step 0 a revert publishes.
+const RevertedLabel = "Reverted"
+
 // StepView is one step as the API shows it.
 type StepView struct {
 	Label  string `json:"label"`
@@ -125,18 +136,21 @@ type Engine struct {
 	markers marker.Store
 	vars    scenarios.Vars
 	actions map[string]Action
+	steps   StepPublisher
 	entries []entry
 	byName  map[string]int
 }
 
 // New builds an Engine over list. Markers live in vars.AppNamespace. Every
-// action a step names must be in actions.
-func New(k kube.Client, list []scenarios.Scenario, vars scenarios.Vars, actions map[string]Action) (*Engine, error) {
+// action a step names must be in actions. steps, if not nil, hears of every
+// applied step and revert.
+func New(k kube.Client, list []scenarios.Scenario, vars scenarios.Vars, actions map[string]Action, steps StepPublisher) (*Engine, error) {
 	e := &Engine{
 		kube:    k,
 		markers: marker.Store{Client: k, Namespace: vars.AppNamespace},
 		vars:    vars,
 		actions: actions,
+		steps:   steps,
 		byName:  map[string]int{},
 		slot:    make(chan struct{}, 1),
 	}
@@ -268,6 +282,7 @@ func (e *Engine) Next(ctx context.Context, name string) (ScenarioView, error) {
 	if err := e.applyStep(ctx, en, next); err != nil {
 		return ScenarioView{}, fmt.Errorf("engine: %s step %d partially applied; retry next or revert: %w", name, next, err)
 	}
+	e.publishStep(ctx, name, next, s.Steps[next-1].Label)
 	steps[name] = next
 	return e.view(en, steps), nil
 }
@@ -371,6 +386,13 @@ func (e *Engine) Revert(ctx context.Context, name string) (ScenarioView, error) 
 	if err := e.markers.Delete(ctx, name); err != nil {
 		return ScenarioView{}, err
 	}
+	e.publishStep(ctx, name, 0, RevertedLabel)
 	delete(steps, name)
 	return e.view(en, steps), nil
+}
+
+func (e *Engine) publishStep(ctx context.Context, scenario string, step int, label string) {
+	if e.steps != nil {
+		e.steps.PublishStep(ctx, scenario, step, label)
+	}
 }

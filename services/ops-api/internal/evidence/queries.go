@@ -1,0 +1,13 @@
+package evidence
+
+// PromQL behind the proxy-level evidence. Waypoint metrics filter on
+// destination_canonical_service: an HTTPRoute attached to a Service
+// rewrites destination_service_name to its backend's (spec 7.3).
+const (
+	queryETAP50    = `histogram_quantile(0.5, sum by (le, version) (rate(matching_pickup_eta_seconds_bucket[1m])))`
+	queryMirrored  = `sum(rate(istio_requests_total{reporter="waypoint",destination_canonical_service="matching",destination_canonical_revision="v2"}[1m]))*60`
+	queryRetries   = `sum(rate(envoy_cluster_upstream_rq_retry{cluster_name=~".*matching.*"}[1m]))*60`
+	queryEjections = `sum(envoy_cluster_outlier_detection_ejections_active{cluster_name=~".*matching.*"})`
+	query4xx       = `sum(rate(istio_requests_total{reporter="waypoint",response_code=~"4.."}[1m]))*60`
+	query5xx       = `sum(rate(istio_requests_total{reporter="waypoint",response_code=~"5.."}[1m]))*60`
+)

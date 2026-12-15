@@ -112,9 +112,22 @@ func (a *recordingAction) Undo(ctx context.Context, scenario string) error {
 	return nil
 }
 
+// recordingPublisher records every published step as "scenario/step/label".
+type recordingPublisher struct {
+	mu        sync.Mutex
+	published []string
+}
+
+func (p *recordingPublisher) PublishStep(_ context.Context, scenario string, step int, label string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.published = append(p.published, fmt.Sprintf("%s/%d/%s", scenario, step, label))
+}
+
 type rig struct {
 	fake   *kubetest.Fake
 	action *recordingAction
+	steps  *recordingPublisher
 	list   []scenarios.Scenario
 }
 
@@ -128,13 +141,14 @@ func newRig(t *testing.T) *rig {
 	return &rig{
 		fake:   fake,
 		action: &recordingAction{markers: marker.Store{Client: fake, Namespace: "app"}},
+		steps:  &recordingPublisher{},
 		list:   list,
 	}
 }
 
 func (r *rig) engine(t *testing.T) *engine.Engine {
 	t.Helper()
-	e, err := engine.New(r.fake, r.list, vars, map[string]engine.Action{"chaos-on": r.action})
+	e, err := engine.New(r.fake, r.list, vars, map[string]engine.Action{"chaos-on": r.action}, r.steps)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -405,7 +419,7 @@ func TestRerunRepeatsCurrentAction(t *testing.T) {
 
 func TestNewRejectsUnregisteredAction(t *testing.T) {
 	r := newRig(t)
-	if _, err := engine.New(r.fake, r.list, vars, nil); err == nil {
+	if _, err := engine.New(r.fake, r.list, vars, nil, nil); err == nil {
 		t.Fatal("New: want error for unregistered chaos-on")
 	}
 }
@@ -554,5 +568,29 @@ func TestRevertSkipsUninstalledKinds(t *testing.T) {
 	}
 	if left := r.fake.All("hail.demo/scenario=canary"); len(left) != 0 {
 		t.Fatalf("after revert: %v remain", names(left))
+	}
+}
+
+// TestStepsPublished checks that applied steps and reverts are announced
+// with their labels, and a failed step is not.
+func TestStepsPublished(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(t)
+	ctx := context.Background()
+	for range 2 {
+		if _, err := e.Next(ctx, "canary"); err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+	}
+	if _, err := e.Revert(ctx, "canary"); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	r.action.fail = errors.New("no ready pod")
+	if _, err := e.Next(ctx, "chaos"); err == nil {
+		t.Fatal("Next: want the action's failure")
+	}
+	want := []string{"canary/1/20%", "canary/2/50%", "canary/0/" + engine.RevertedLabel}
+	if !slices.Equal(r.steps.published, want) {
+		t.Fatalf("published %v, want %v", r.steps.published, want)
 	}
 }

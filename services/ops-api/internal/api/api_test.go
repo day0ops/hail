@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/day0ops/hail/services/ops-api/internal/api"
 	"github.com/day0ops/hail/services/ops-api/internal/engine"
+	"github.com/day0ops/hail/services/ops-api/internal/evidence"
 )
 
 // stubEngine returns err from every step call, or a view naming the
@@ -37,6 +39,20 @@ func (s stubEngine) Rerun(_ context.Context, n string) (engine.ScenarioView, err
 	return s.result(n)
 }
 
+// stubEvidence reports two active trips.
+type stubEvidence struct{}
+
+func (stubEvidence) Snapshot(time.Time) evidence.View {
+	return evidence.View{Counters: evidence.Counters{ActiveTrips: 2}}
+}
+
+// stubFeed answers 204, standing in for the SSE stream.
+type stubFeed struct{}
+
+func (stubFeed) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func serve(t *testing.T, e api.Engine, method, path string, header http.Header) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, nil)
@@ -44,7 +60,7 @@ func serve(t *testing.T, e api.Engine, method, path string, header http.Header) 
 		req.Header[k] = v
 	}
 	rec := httptest.NewRecorder()
-	(&api.API{Engine: e}).Handler().ServeHTTP(rec, req)
+	(&api.API{Engine: e, Evidence: stubEvidence{}, Feed: stubFeed{}}).Handler().ServeHTTP(rec, req)
 	return rec
 }
 
@@ -129,5 +145,20 @@ func TestEchoRedactsAuthorization(t *testing.T) {
 	got := decode[api.EchoResponse](t, rec).Headers
 	if got["authorization"] != "present" || got["x-rider-id"] != "rider-1" {
 		t.Fatalf("headers: got %v", got)
+	}
+}
+
+func TestEvidenceAndFeedRoutes(t *testing.T) {
+	rec := serve(t, stubEngine{}, http.MethodGet, "/evidence", nil)
+	if v := decode[evidence.View](t, rec); rec.Code != http.StatusOK || v.Counters.ActiveTrips != 2 {
+		t.Fatalf("evidence: got %d %+v", rec.Code, v)
+	}
+	if rec := serve(t, stubEngine{}, http.MethodGet, "/feed", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("feed: status %d, want the feed handler's 204", rec.Code)
+	}
+	for _, path := range []string{"/evidence", "/feed"} {
+		if rec := serve(t, stubEngine{}, http.MethodPost, path, nil); rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("POST %s: status %d, want 405", path, rec.Code)
+		}
 	}
 }

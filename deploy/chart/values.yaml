@@ -275,6 +275,8 @@ services:
     replicas: 1
     # Singleton: one in-process slot serializes scenario steps.
     strategy: Recreate
+    # Shutdown waits up to 85 s for an in-flight step or reset (main.go).
+    terminationGracePeriodSeconds: 90
     # A policy step replaces the waypoint's filter chains and cuts requests
     # still on the old ones when the drain ends, so ops-api's own steps and
     # resets must not ride the waypoint. ops-api-l4 enforces its callers.

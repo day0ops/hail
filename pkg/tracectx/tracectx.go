@@ -9,6 +9,7 @@ package tracectx
 import (
 	"context"
 	"net/http"
+	"strings"
 )
 
 const (
@@ -83,6 +84,16 @@ func InjectHeader(ctx context.Context, set func(k, v string)) {
 	if tc.traceState != "" {
 		set(traceStateHeader, tc.traceState)
 	}
+}
+
+// TraceID returns the trace id of the W3C traceparent header read via get,
+// or "" when it is missing or malformed.
+func TraceID(get func(k string) string) string {
+	parts := strings.Split(get(traceParentHeader), "-")
+	if len(parts) != 4 || len(parts[1]) != 32 {
+		return ""
+	}
+	return parts[1]
 }
 
 // FromHeader reads the trace headers via get and returns a context carrying

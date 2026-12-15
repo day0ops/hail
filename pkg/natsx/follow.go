@@ -32,15 +32,29 @@ func Follow(ctx context.Context, js jetstream.JetStream, filters []string, fromS
 		cfg.DeliverPolicy = jetstream.DeliverByStartSequencePolicy
 		cfg.OptStartSeq = fromSeq
 	}
-	cons, err := js.OrderedConsumer(ctx, RidesStream, cfg)
+	return follow(ctx, js, RidesStream, cfg, onStart, fn)
+}
+
+// FollowOps is Follow for the OPS stream, delivering only messages
+// published after it starts: OPS is live telemetry, not history.
+func FollowOps(ctx context.Context, js jetstream.JetStream, filters []string, fn func(jetstream.Msg) error) error {
+	return follow(ctx, js, OpsStream, jetstream.OrderedConsumerConfig{
+		FilterSubjects:    filters,
+		DeliverPolicy:     jetstream.DeliverNewPolicy,
+		InactiveThreshold: followInactiveThreshold,
+	}, nil, fn)
+}
+
+func follow(ctx context.Context, js jetstream.JetStream, stream string, cfg jetstream.OrderedConsumerConfig, onStart func(pending uint64), fn func(jetstream.Msg) error) error {
+	cons, err := js.OrderedConsumer(ctx, stream, cfg)
 	if err != nil {
-		return fmt.Errorf("natsx: create follow consumer: %w", err)
+		return fmt.Errorf("natsx: create follow consumer on %s: %w", stream, err)
 	}
 	// The ordered consumer may be recreated under a new name, so the name is
 	// read at exit. Deletion survives ctx cancellation.
 	defer func() {
 		name := cons.CachedInfo().Name
-		err := js.DeleteConsumer(context.WithoutCancel(ctx), RidesStream, name)
+		err := js.DeleteConsumer(context.WithoutCancel(ctx), stream, name)
 		if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
 			log.Printf("natsx: delete follow consumer %s: %v", name, err)
 		}

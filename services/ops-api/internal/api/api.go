@@ -8,9 +8,11 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/day0ops/hail/pkg/httpx"
 	"github.com/day0ops/hail/services/ops-api/internal/engine"
+	"github.com/day0ops/hail/services/ops-api/internal/evidence"
 )
 
 // Engine is the scenario engine the API drives.
@@ -21,9 +23,17 @@ type Engine interface {
 	Rerun(ctx context.Context, name string) (engine.ScenarioView, error)
 }
 
-// API serves the scenario endpoints.
+// Evidence is the scenario evidence the API reports.
+type Evidence interface {
+	Snapshot(now time.Time) evidence.View
+}
+
+// API serves the scenario, evidence and feed endpoints.
 type API struct {
-	Engine Engine
+	Engine   Engine
+	Evidence Evidence
+	// Feed streams live events as Server-Sent Events.
+	Feed http.Handler
 }
 
 // conflictBody is the 409 scenario_conflict body: the shared error shape
@@ -45,6 +55,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("/scenarios/{name}/next", httpx.AllowMethod(http.MethodPost, a.step(a.Engine.Next)))
 	mux.HandleFunc("/scenarios/{name}/revert", httpx.AllowMethod(http.MethodPost, a.step(a.Engine.Revert)))
 	mux.HandleFunc("/scenarios/{name}/rerun", httpx.AllowMethod(http.MethodPost, a.step(a.Engine.Rerun)))
+	mux.HandleFunc("/evidence", httpx.AllowMethod(http.MethodGet, a.evidence))
+	mux.HandleFunc("/feed", httpx.AllowMethod(http.MethodGet, a.Feed.ServeHTTP))
 	mux.HandleFunc("/echo", httpx.AllowMethod(http.MethodGet, echo))
 	return mux
 }
@@ -57,6 +69,10 @@ func (a *API) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, views)
+}
+
+func (a *API) evidence(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, a.Evidence.Snapshot(time.Now()))
 }
 
 func (a *API) step(fn func(context.Context, string) (engine.ScenarioView, error)) http.HandlerFunc {
