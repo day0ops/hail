@@ -1,11 +1,16 @@
 package main
 
 import (
+	"crypto/tls"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/day0ops/hail/pkg/stub"
+	"github.com/day0ops/hail/pkg/testutil"
 )
 
 func post(t *testing.T, h http.Handler, key, body string) *httptest.ResponseRecorder {
@@ -109,4 +114,90 @@ func TestCharge_ConcurrentSameKeyOneRef(t *testing.T) {
 			t.Fatalf("refs differ: %q vs %q", r, refs[0])
 		}
 	}
+}
+
+func TestProviderServesTLSWhenConfigured(t *testing.T) {
+	certFile, keyFile, pool := testutil.WriteSelfSignedCert(t)
+	cfg := stub.Config{Port: "8080", TLS: &stub.TLS{Port: "8443", CertFile: certFile, KeyFile: keyFile}}
+	plain, secure := stub.Servers(cfg, newProvider(0, func() float64 { return 1 }).handler())
+	if secure == nil {
+		t.Fatal("no TLS server with TLS configured")
+	}
+	plainURL := serve(t, plain, func(ln net.Listener) error { return plain.Serve(ln) })
+	secureURL := serve(t, secure, func(ln net.Listener) error { return secure.ServeTLS(ln, certFile, keyFile) })
+
+	tlsClient := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	req := newRequest(t, http.MethodPost, "https://"+secureURL+"/charges", `{"amountCents":100,"currency":"USD"}`)
+	req.Header.Set("Idempotency-Key", "k")
+	resp, err := tlsClient.Do(req)
+	if err != nil {
+		t.Fatalf("TLS charge: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("TLS charge status = %d, want 200", resp.StatusCode)
+	}
+
+	// The API is TLS-only; plain HTTP is left to the kubelet's probes.
+	plainCases := []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/healthz", http.StatusOK},
+		{http.MethodGet, "/readyz", http.StatusOK},
+		{http.MethodPost, "/charges", http.StatusNotFound},
+	}
+	for _, tc := range plainCases {
+		req := newRequest(t, tc.method, "http://"+plainURL+tc.path, `{}`)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("plain %s: %v", tc.path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("plain %s status = %d, want %d", tc.path, resp.StatusCode, tc.want)
+		}
+	}
+}
+
+func TestProviderServesPlainWithoutTLS(t *testing.T) {
+	plain, secure := stub.Servers(stub.Config{Port: "8080"}, newProvider(0, func() float64 { return 1 }).handler())
+	if secure != nil {
+		t.Fatal("TLS server built without TLS configured")
+	}
+	addr := serve(t, plain, func(ln net.Listener) error { return plain.Serve(ln) })
+	req := newRequest(t, http.MethodPost, "http://"+addr+"/charges", `{"amountCents":100,"currency":"USD"}`)
+	req.Header.Set("Idempotency-Key", "k")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("plain charge: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("plain charge status = %d, want 200", resp.StatusCode)
+	}
+}
+
+// serve runs srv on a loopback listener until the test ends and returns its
+// host:port.
+func serve(t *testing.T, srv *http.Server, run func(net.Listener) error) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	go func() { _ = run(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return ln.Addr().String()
+}
+
+// newRequest builds a client request for url with body, failing the test if
+// it can't.
+func newRequest(t *testing.T, method, url, body string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("new request %s %s: %v", method, url, err)
+	}
+	return req
 }

@@ -25,3 +25,34 @@ Args: ns, name (the Secret), key, length (random char count, default 32). */}}
 {{- randAlphaNum (.length | default 32) | b64enc -}}
 {{- end -}}
 {{- end -}}
+
+{{/* The outside-world stubs' certificate SANs, sorted and comma-joined.
+Args: the root context. */}}
+{{- define "hail.stubSANs" -}}
+{{- $ext := .Values.namespaces.external -}}
+{{- list "api.paystub.example" "exfil.example" (printf "payment-provider.%s.svc.cluster.local" $ext) (printf "exfil-sink.%s.svc.cluster.local" $ext) | sortAlpha | join "," -}}
+{{- end -}}
+
+{{/* The outside-world stubs' demo CA and server certificate as YAML of
+base64 values (ca.crt, tls.crt, tls.key). The stub-tls Secret's existing
+data is kept on upgrade while its hail.demo/sans annotation matches
+hail.stubSANs (same idiom as hail.generatedSecretValue); otherwise, as on
+first install, a new CA and certificate are generated. Args: the root
+context. */}}
+{{- define "hail.stubTLS" -}}
+{{- $sans := include "hail.stubSANs" . -}}
+{{- $existing := lookup "v1" "Secret" .Values.namespaces.external "stub-tls" -}}
+{{- if and $existing (eq (dig "metadata" "annotations" "hail.demo/sans" "" $existing) $sans) -}}
+ca.crt: {{ index $existing.data "ca.crt" }}
+tls.crt: {{ index $existing.data "tls.crt" }}
+tls.key: {{ index $existing.data "tls.key" }}
+{{- else -}}
+{{- $ca := genCA "hail-stub-ca" 3650 -}}
+{{- $sanList := list -}}
+{{- range splitList "," $sans }}{{ $sanList = append $sanList . }}{{ end -}}
+{{- $cert := genSignedCert "api.paystub.example" nil $sanList 3650 $ca -}}
+ca.crt: {{ $ca.Cert | b64enc }}
+tls.crt: {{ $cert.Cert | b64enc }}
+tls.key: {{ $cert.Key | b64enc }}
+{{- end -}}
+{{- end -}}

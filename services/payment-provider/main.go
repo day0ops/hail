@@ -1,13 +1,12 @@
 // Command payment-provider is a stub for the outside-world payment API that
-// payment charges. It lives outside the mesh; charges are
-// idempotent per Idempotency-Key and kept in memory only.
+// payment charges. It lives outside the mesh behind the egress waypoint;
+// charges are idempotent per Idempotency-Key and kept in memory only.
 package main
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log"
 	mrand "math/rand/v2"
@@ -17,10 +16,10 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/day0ops/hail/pkg/api"
 	"github.com/day0ops/hail/pkg/httpx"
+	"github.com/day0ops/hail/pkg/stub"
 )
 
 // provider holds the charges recorded per idempotency key.
@@ -105,36 +104,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("payment-provider: %v", err)
 	}
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
+	cfg, err := stub.ConfigFromEnv()
+	if err != nil {
+		log.Fatalf("payment-provider: %v", err)
 	}
-
-	p := newProvider(failRate, mrand.Float64)
-	srv := httpx.NewServer(":"+port, p.handler(), func() bool { return true })
-	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
-	go func() {
-		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("payment-provider: metrics serve: %v", err)
-		}
-	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	go func() {
-		log.Printf("payment-provider: listening on :%s (fail rate %v)", port, failRate)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("payment-provider: serve: %v", err)
-		}
-	}()
-
-	<-ctx.Done()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("payment-provider: shutdown: %v", err)
-	}
-	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("payment-provider: metrics shutdown: %v", err)
+	log.Printf("payment-provider: fail rate %v", failRate)
+	if err := stub.Run(ctx, "payment-provider", cfg, newProvider(failRate, mrand.Float64).handler()); err != nil {
+		log.Fatalf("payment-provider: %v", err)
 	}
 }

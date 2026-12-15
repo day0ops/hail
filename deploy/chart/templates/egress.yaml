@@ -1,0 +1,100 @@
+{{- /* Outside-world hosts reached through the egress waypoint. Clients speak
+plain HTTP on port 80; the waypoint originates TLS to the stub Service's
+port 443, trusting the demo CA (stub-tls.yaml). The external namespace is
+not in the mesh, so a NetworkPolicy keeps everything but the waypoint from
+reaching the stubs directly (Prometheus may still scrape them). */ -}}
+{{- $egress := .Values.namespaces.egress }}
+{{- $external := .Values.namespaces.external }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: egress-waypoint
+  namespace: {{ $egress }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  gatewayClassName: istio-waypoint
+  infrastructure:
+    annotations:
+      # Connections on filter chains a policy step replaced keep the old
+      # policy until the drain ends: 5 s instead of the default 45 s.
+      proxy.istio.io/config: |
+        drainDuration: 5s
+  listeners:
+    - name: mesh
+      port: 15008
+      protocol: HBONE
+{{- range $name, $h := dict "api-paystub" (dict "host" "api.paystub.example" "stub" "payment-provider") "exfil" (dict "host" "exfil.example" "stub" "exfil-sink") }}
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: {{ $name }}
+  namespace: {{ $egress }}
+  labels:
+    app.kubernetes.io/part-of: hail
+    istio.io/use-waypoint: egress-waypoint
+spec:
+  hosts:
+    - {{ $h.host }}
+  ports:
+    - number: 80
+      name: http
+      protocol: HTTP
+  # The host is not real DNS, so the endpoint names the stub Service and
+  # maps the logical port 80 to its TLS port.
+  resolution: DNS
+  endpoints:
+    - address: {{ $h.stub }}.{{ $external }}.svc.cluster.local
+      ports:
+        http: 443
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: {{ $name }}
+  namespace: {{ $egress }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  host: {{ $h.host }}
+  trafficPolicy:
+    portLevelSettings:
+      - port:
+          number: 80
+        tls:
+          mode: SIMPLE
+          credentialName: egress-stub-ca
+          sni: {{ $h.host }}
+          subjectAltNames:
+            - {{ $h.host }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-only-egress-waypoint
+  namespace: {{ $external }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $egress }}
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: egress-waypoint
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.prometheus.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.prometheus.podLabels | nindent 14 }}
+      ports:
+        - port: 9102
+          protocol: TCP

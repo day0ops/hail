@@ -36,6 +36,11 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "9102"
         prometheus.io/path: /metrics
+        {{- if $svc.tlsSecret }}
+        # The stubs read their certificate once at startup, so a SAN change
+        # (which regenerates it, see hail.stubTLS) must roll them.
+        hail.demo/sans: {{ include "hail.stubSANs" $ | quote }}
+        {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds | default 30 }}
@@ -64,6 +69,10 @@ spec:
               containerPort: 8080
             - name: metrics
               containerPort: 9102
+            {{- if $svc.tlsSecret }}
+            - name: https
+              containerPort: 8443
+            {{- end }}
             {{- if $svc.adminPort }}
             - name: admin
               containerPort: {{ $svc.adminPort }}
@@ -71,6 +80,14 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            {{- if $svc.tlsSecret }}
+            - name: TLS_PORT
+              value: "8443"
+            - name: TLS_CERT_FILE
+              value: /etc/tls/tls.crt
+            - name: TLS_KEY_FILE
+              value: /etc/tls/tls.key
+            {{- end }}
             {{- range $k, $v := $svc.env }}
             - name: {{ $k }}
               value: {{ tpl $v $ | quote }}
@@ -95,6 +112,18 @@ spec:
             periodSeconds: 10
           resources:
             {{- ($svc.resources | default $.Values.defaultResources) | toYaml | nindent 12 }}
+          {{- if $svc.tlsSecret }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/tls
+              readOnly: true
+          {{- end }}
+      {{- if $svc.tlsSecret }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $svc.tlsSecret }}
+      {{- end }}
 ---
 {{- range (list $name $svc.alias) }}
 {{- if . }}
@@ -113,10 +142,17 @@ spec:
   selector:
     {{- $selector | nindent 4 }}
   ports:
+    {{- if $svc.tlsSecret }}
+    - name: https
+      port: 443
+      targetPort: https
+      appProtocol: https
+    {{- else }}
     - name: http
       port: 80
       targetPort: http
       appProtocol: http
+    {{- end }}
     {{- if $svc.adminPort }}
     - name: admin
       port: {{ $svc.adminPort }}

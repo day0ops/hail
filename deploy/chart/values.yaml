@@ -9,8 +9,8 @@ namespaces:
   # The app namespace is the release namespace.
   infra: rideshare-infra
   external: external
-  # ops-api renders scenario manifests for these; the namespaces themselves
-  # come with the egress and rogue workloads.
+  # egress holds the egress waypoint and the outside-world hosts it fronts,
+  # and rogue the attacker workload ops-api drives.
   egress: egress
   rogue: rogue
 
@@ -18,6 +18,12 @@ namespaces:
 # admitted by L4 policies on the scrape port.
 prometheus:
   principal: cluster.local/ns/observability/sa/prometheus-server
+  # The same server for the external namespace's NetworkPolicy, which can't
+  # match mesh identities.
+  namespace: observability
+  podLabels:
+    app.kubernetes.io/name: prometheus
+    app.kubernetes.io/component: server
 
 # Shared by every service that signs or verifies quotes (trip-service).
 # Empty generates 48 random characters on first install and keeps them on
@@ -126,10 +132,12 @@ defaultResources:
 # Per workload: ns is app, infra or external; app and version label the
 # pods; alias adds a second Service of that name; strategy sets the Deployment
 # update strategy type; env values are templates; secretEnv maps an env var
-# to the Secret holding it under the same key; waitForDatabase holds the pod
-# until the database accepts a login, using the PGHOST, PGUSER, PGPASSWORD
-# and PGDATABASE keys of secretEnv.DATABASE_URL's Secret; useWaypoint sets
-# the Service's istio.io/use-waypoint label.
+# to the Secret holding it under the same key; tlsSecret (a kubernetes.io/tls
+# Secret) serves the API over TLS on Service port 443, leaving plain 8080 to
+# the health probes; waitForDatabase holds the pod until the database accepts
+# a login, using the PGHOST, PGUSER, PGPASSWORD and PGDATABASE keys of
+# secretEnv.DATABASE_URL's Secret; useWaypoint sets the Service's
+# istio.io/use-waypoint label.
 services:
   trip-service:
     ns: app
@@ -241,7 +249,8 @@ services:
     env:
       NATS_URL: "{{ tpl .Values.natsURL . }}"
       NATS_REPLICAS: "{{ .Values.nats.replicas }}"
-      PROVIDER_URL: "http://payment-provider.{{ .Values.namespaces.external }}"
+      # Plain HTTP to the egress waypoint, which originates TLS (egress.yaml).
+      PROVIDER_URL: http://api.paystub.example
   driver-simulator:
     ns: app
     replicas: 1
@@ -297,8 +306,13 @@ services:
   payment-provider:
     ns: external
     replicas: 1
+    tlsSecret: stub-tls
     env:
       FAIL_RATE: "0"
+  exfil-sink:
+    ns: external
+    replicas: 1
+    tlsSecret: stub-tls
 
 history:
   # IANA zone the seeded demo rides are scheduled in, so their hours look

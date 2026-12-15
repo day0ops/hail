@@ -1,0 +1,29 @@
+{{- /* The stubs serve this certificate; the egress waypoint trusts its CA
+when originating TLS to them (egress.yaml). */ -}}
+{{- $tls := include "hail.stubTLS" . | fromYaml }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: stub-tls
+  namespace: {{ .Values.namespaces.external }}
+  annotations:
+    # hail.stubTLS keeps the certificate only while this matches.
+    hail.demo/sans: {{ include "hail.stubSANs" . | quote }}
+  labels:
+    app.kubernetes.io/part-of: hail
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ index $tls "ca.crt" }}
+  tls.crt: {{ index $tls "tls.crt" }}
+  tls.key: {{ index $tls "tls.key" }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: egress-stub-ca
+  namespace: {{ .Values.namespaces.egress }}
+  labels:
+    app.kubernetes.io/part-of: hail
+type: Opaque
+data:
+  ca.crt: {{ index $tls "ca.crt" }}
