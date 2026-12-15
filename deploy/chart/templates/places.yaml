@@ -4,6 +4,15 @@ initContainer that copies the gazetteer out of the data image into an
 emptyDir.
 */ -}}
 {{- $selector := include "hail.selector" (dict "svc" dict "name" "places") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: places
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $selector | nindent 4 }}
+    app.kubernetes.io/part-of: hail
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,6 +32,7 @@ spec:
         {{- $selector | nindent 8 }}
         app.kubernetes.io/part-of: hail
     spec:
+      serviceAccountName: places
       initContainers:
         - name: gazetteer
           image: {{ .Values.placesData.image.repository }}:{{ .Values.placesData.image.tag | default .Chart.AppVersion }}

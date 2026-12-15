@@ -1,4 +1,13 @@
 {{- $ns := .Values.namespaces.infra }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: osrm
+  namespace: {{ $ns }}
+  labels:
+    app: osrm
+    app.kubernetes.io/part-of: hail
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,6 +27,7 @@ spec:
         app: osrm
         app.kubernetes.io/part-of: hail
     spec:
+      serviceAccountName: osrm
       containers:
         - name: osrm
           image: {{ .Values.osrm.image.repository }}:{{ .Values.osrm.image.tag | default .Chart.AppVersion }}

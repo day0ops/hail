@@ -330,6 +330,12 @@ func main() {
 	var sw chaos.Switch
 
 	httpSrv := httpx.NewServer(":"+port, sw.Middleware(srv.routes()), nc.IsConnected)
+	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("matching: metrics serve: %v", err)
+		}
+	}()
 	adminSrv := &http.Server{
 		Addr:              ":" + adminPort,
 		Handler:           sw.AdminHandler(),
@@ -356,6 +362,9 @@ func main() {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("matching: shutdown: %v", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("matching: metrics shutdown: %v", err)
 	}
 	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("matching: admin shutdown: %v", err)

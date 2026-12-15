@@ -88,6 +88,12 @@ func main() {
 	// tracks the NATS connection from here on, so a dropped connection flips
 	// /readyz rather than serving commands that can't reach the store.
 	httpSrv := httpx.NewServer(":"+port, srv.Handler(), nc.IsConnected)
+	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("trip-service: metrics serve: %v", err)
+		}
+	}()
 
 	go func() {
 		log.Printf("trip-service: listening on :%s", port)
@@ -103,5 +109,8 @@ func main() {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("trip-service: shutdown: %v", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("trip-service: metrics shutdown: %v", err)
 	}
 }

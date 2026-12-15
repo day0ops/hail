@@ -9,6 +9,15 @@ type: Opaque
 data:
   POSTGRES_PASSWORD: {{ $password }}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgres
+  namespace: {{ $ns }}
+  labels:
+    app: postgres
+    app.kubernetes.io/part-of: hail
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -29,6 +38,7 @@ spec:
         app: postgres
         app.kubernetes.io/part-of: hail
     spec:
+      serviceAccountName: postgres
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}

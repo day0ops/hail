@@ -103,10 +103,13 @@ install_istio_ambient() {
   echo "Installing Istio ${ISTIO_VERSION} (ambient profile)..."
   # The "otel-tracing" extensionProvider is only a name and an OTLP endpoint,
   # so it is safe before install_observability creates Jaeger: nothing uses
-  # it until the Telemetry resource references it.
+  # it until the Telemetry resource references it. MERGE_SLASHES makes
+  # waypoint path policies match "//ops" as "/ops". Re-running this on an
+  # existing cluster applies changed settings in place.
   istioctl install \
     --context "$CONTEXT" \
     --set profile=ambient \
+    --set meshConfig.pathNormalization.normalization=MERGE_SLASHES \
     --set "meshConfig.extensionProviders[0].name=otel-tracing" \
     --set "meshConfig.extensionProviders[0].opentelemetry.port=4317" \
     --set "meshConfig.extensionProviders[0].opentelemetry.service=jaeger.observability.svc.cluster.local" \

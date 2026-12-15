@@ -1,6 +1,7 @@
 # Spec 5.2 baseline: join accepts connections only from the waypoint, or
 # from kgateway in the fallback topology, so a direct pod-IP call cannot skip
-# the gateway's ops role check. Enforced by ztunnel (L4 only).
+# the gateway's ops role check. Prometheus may scrape the metrics port.
+# Enforced by ztunnel (L4 only).
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -19,3 +20,10 @@ spec:
             principals:
               - cluster.local/ns/{{ .Release.Namespace }}/sa/waypoint
               - cluster.local/ns/{{ .Release.Namespace }}/sa/ingress
+    - from:
+        - source:
+            principals:
+              - {{ .Values.prometheus.principal }}
+      to:
+        - operation:
+            ports: ["9102"]

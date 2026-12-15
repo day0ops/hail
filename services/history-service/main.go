@@ -69,6 +69,12 @@ func main() {
 
 	var ready atomic.Bool
 	httpSrv := httpx.NewServer(":"+port, h.PublicHandler(), func() bool { return ready.Load() && nc.IsConnected() })
+	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("history: metrics serve: %v", err)
+		}
+	}()
 	adminSrv := &http.Server{
 		Addr:              ":" + adminPort,
 		Handler:           h.AdminHandler(),
@@ -119,6 +125,9 @@ func main() {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("history: shutdown: %v", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("history: metrics shutdown: %v", err)
 	}
 	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("history: admin shutdown: %v", err)

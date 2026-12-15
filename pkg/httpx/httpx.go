@@ -1,6 +1,7 @@
 // Package httpx holds the HTTP server and client setup shared by every
 // Hail service: JSON encode/decode helpers, the rider identity headers,
-// and a server that always mounts /healthz, /readyz and /metrics.
+// a server that always mounts /healthz and /readyz, and a separate /metrics
+// server.
 package httpx
 
 import (
@@ -11,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -148,8 +150,9 @@ func ReadJSON(r *http.Request, v any) error {
 }
 
 // NewServer builds an *http.Server listening on addr that serves h wrapped
-// in tracectx.Middleware, alongside /healthz (always 200), /readyz (503
-// until ready returns true, then 200) and /metrics (Prometheus).
+// in tracectx.Middleware, alongside /healthz (always 200) and /readyz (503
+// until ready returns true, then 200). Metrics are served separately by
+// NewMetricsServer.
 func NewServer(addr string, h http.Handler, ready func() bool) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -162,7 +165,6 @@ func NewServer(addr string, h http.Handler, ready func() bool) *http.Server {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.Handle("/metrics", promhttp.Handler())
 	mux.Handle("/", h)
 
 	return &http.Server{
@@ -175,6 +177,28 @@ func NewServer(addr string, h http.Handler, ready func() bool) *http.Server {
 		// No WriteTimeout: a later service streams Server-Sent Events
 		// through this server, which needs an unbounded response write.
 	}
+}
+
+// NewMetricsServer builds an *http.Server listening on addr that serves only
+// /metrics (Prometheus). It is a port of its own so L4 policy can admit the
+// Prometheus identity to metrics without admitting it to the service's API.
+func NewMetricsServer(addr string) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+	return &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+}
+
+// MetricsAddr returns the listen address for NewMetricsServer: METRICS_PORT,
+// or 9102 when unset.
+func MetricsAddr() string {
+	if p := os.Getenv("METRICS_PORT"); p != "" {
+		return ":" + p
+	}
+	return ":9102"
 }
 
 // baseTransport is shared by every Client, so all of a service's outbound

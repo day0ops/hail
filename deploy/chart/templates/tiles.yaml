@@ -14,6 +14,15 @@ spec:
     requests:
       storage: {{ .Values.tiles.storage }}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tiles
+  namespace: {{ $ns }}
+  labels:
+    app: tiles
+    app.kubernetes.io/part-of: hail
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -36,6 +45,7 @@ spec:
         app: tiles
         app.kubernetes.io/part-of: hail
     spec:
+      serviceAccountName: tiles
       securityContext:
         fsGroup: 65532
       containers:

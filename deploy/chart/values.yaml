@@ -10,6 +10,11 @@ namespaces:
   infra: rideshare-infra
   external: external
 
+# Identity of the platform's Prometheus server (hack/up.sh installs it),
+# admitted by L4 policies on the scrape port.
+prometheus:
+  principal: cluster.local/ns/observability/sa/prometheus-server
+
 # Shared by every service that signs or verifies quotes (trip-service).
 # Empty generates 48 random characters on first install and keeps them on
 # upgrade. An explicit value must be at least 32 bytes.
@@ -294,3 +299,10 @@ nats:
         pvc:
           enabled: true
           size: 2Gi
+  # Own identities (sa/nats, sa/nats-box) instead of the namespace default,
+  # so policies can name them.
+  serviceAccount:
+    enabled: true
+  natsBox:
+    serviceAccount:
+      enabled: true

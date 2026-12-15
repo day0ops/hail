@@ -1,4 +1,13 @@
 {{- $ns := .Values.namespaces.infra }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak
+  namespace: {{ $ns }}
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: hail
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,6 +30,7 @@ spec:
         # Keycloak caches themes in production mode; a changed theme must roll the pod.
         checksum/theme: {{ include (print $.Template.BasePath "/keycloak-theme.yaml") . | sha256sum }}
     spec:
+      serviceAccountName: keycloak
       initContainers:
         # Renders the realm import's hail-join/hail-admin placeholder
         # secrets into a pod-local emptyDir with yq (exact JSON path, not

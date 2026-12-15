@@ -92,6 +92,12 @@ func run() error {
 	w := warm.New(p, items)
 
 	srv := httpx.NewServer(":"+port, p.Handler(), w.Ready)
+	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("tiles: metrics serve: %v", err)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -116,6 +122,9 @@ func run() error {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("tiles: shutdown: %v", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("tiles: metrics shutdown: %v", err)
 	}
 	return nil
 }

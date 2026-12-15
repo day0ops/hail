@@ -25,6 +25,15 @@ data:
   PGPASSWORD: {{ $password }}
   PGDATABASE: {{ "history" | b64enc }}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: history-db-init
+  namespace: {{ $infra }}
+  labels:
+    app: history-db-init
+    app.kubernetes.io/part-of: hail
+---
 # Creates the history role and database, or resyncs the role's password.
 # A plain Job, not a post-install hook: helm --wait would otherwise wait on
 # history-service, whose initContainer waits on this Job's database, before
@@ -47,6 +56,7 @@ spec:
         app: history-db-init
         app.kubernetes.io/part-of: hail
     spec:
+      serviceAccountName: history-db-init
       restartPolicy: OnFailure
       containers:
         - name: init

@@ -58,6 +58,12 @@ func main() {
 
 	ready := func() bool { return f.Ready() && nc.IsConnected() }
 	httpSrv := httpx.NewServer(":"+port, stream.Handler(proj, stream.DefaultHeartbeat), ready)
+	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("query: metrics serve: %v", err)
+		}
+	}()
 	// Tie request contexts to shutdown so open SSE streams end and
 	// Shutdown does not wait on them.
 	httpSrv.BaseContext = func(net.Listener) context.Context { return ctx }
@@ -84,6 +90,9 @@ func main() {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("query: shutdown: %v", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("query: metrics shutdown: %v", err)
 	}
 	if err := <-runDone; err != nil {
 		log.Printf("query: feed: %v", err)

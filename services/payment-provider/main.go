@@ -112,6 +112,12 @@ func main() {
 
 	p := newProvider(failRate, mrand.Float64)
 	srv := httpx.NewServer(":"+port, p.handler(), func() bool { return true })
+	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("payment-provider: metrics serve: %v", err)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -127,5 +133,8 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("payment-provider: shutdown: %v", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("payment-provider: metrics shutdown: %v", err)
 	}
 }

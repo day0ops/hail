@@ -7,6 +7,17 @@ metadata:
     app.kubernetes.io/part-of: hail
 spec:
   gatewayClassName: istio-waypoint
+  infrastructure:
+    annotations:
+      # Envoy drops these counters by default; retry and ejection scenarios read them.
+      # A policy step replaces the filter chains, and connections on the old
+      # ones keep the old policy until the drain ends: 5 s, not the default 45 s.
+      proxy.istio.io/config: |
+        drainDuration: 5s
+        proxyStatsMatcher:
+          inclusionRegexps:
+            - ".*upstream_rq_retry.*"
+            - ".*outlier_detection.*"
   listeners:
     - name: mesh
       port: 15008

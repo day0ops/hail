@@ -60,6 +60,36 @@ func TestReadyz503UntilReady(t *testing.T) {
 	}
 }
 
+// TestMetricsOnlyOnMetricsServer checks that /metrics is served by
+// NewMetricsServer and not by NewServer, which hands it to the service.
+func TestMetricsOnlyOnMetricsServer(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+
+	rec := httptest.NewRecorder()
+	NewServer(":0", http.NotFoundHandler(), func() bool { return true }).Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("NewServer /metrics = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+
+	rec = httptest.NewRecorder()
+	NewMetricsServer(":0").Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "go_goroutines") {
+		t.Errorf("NewMetricsServer /metrics = %d, want 200 with Go metrics", rec.Code)
+	}
+}
+
+// TestMetricsAddr checks the METRICS_PORT default and override.
+func TestMetricsAddr(t *testing.T) {
+	t.Setenv("METRICS_PORT", "")
+	if got := MetricsAddr(); got != ":9102" {
+		t.Errorf("MetricsAddr() = %q, want :9102", got)
+	}
+	t.Setenv("METRICS_PORT", "9999")
+	if got := MetricsAddr(); got != ":9999" {
+		t.Errorf("MetricsAddr() = %q, want :9999", got)
+	}
+}
+
 type readJSONTarget struct {
 	A int `json:"a"`
 }

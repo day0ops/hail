@@ -1,0 +1,29 @@
+# Spec 7.1 baseline: ops paths are reachable only through kgateway, which
+# enforces the ops role. Enforced by the waypoint only: join-l4 also blocks
+# direct pod-IP calls to join, while query-service has no L4 policy until the
+# lock-down task adds one.
+{{- $ingress := printf "cluster.local/ns/%s/sa/ingress" .Release.Namespace }}
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: baseline-ops-deny
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: join
+    - kind: Service
+      group: ""
+      name: query-service
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notPrincipals:
+              - {{ $ingress }}
+      to:
+        - operation:
+            paths: ["/code", "/code/*", "/ops", "/ops/*"]

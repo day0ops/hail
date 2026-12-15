@@ -1,6 +1,15 @@
 {{- range $name, $svc := .Values.services }}
 {{- $ns := include "hail.namespace" (dict "root" $ "ns" $svc.ns) }}
 {{- $selector := include "hail.selector" (dict "svc" $svc "name" $name) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $selector | nindent 4 }}
+    app.kubernetes.io/part-of: hail
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,7 +32,12 @@ spec:
       labels:
         {{- $selector | nindent 8 }}
         app.kubernetes.io/part-of: hail
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9102"
+        prometheus.io/path: /metrics
     spec:
+      serviceAccountName: {{ $name }}
       terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds | default 30 }}
       {{- if $svc.waitForDatabase }}
       initContainers:
@@ -48,6 +62,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: metrics
+              containerPort: 9102
             {{- if $svc.adminPort }}
             - name: admin
               containerPort: {{ $svc.adminPort }}

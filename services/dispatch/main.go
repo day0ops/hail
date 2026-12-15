@@ -169,6 +169,12 @@ func main() {
 	}
 
 	httpSrv := httpx.NewServer(":"+port, http.NewServeMux(), nc.IsConnected)
+	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("dispatch: metrics serve: %v", err)
+		}
+	}()
 	go func() {
 		log.Printf("dispatch: listening on :%s", port)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -196,6 +202,9 @@ func main() {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("dispatch: shutdown: %v", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("dispatch: metrics shutdown: %v", err)
 	}
 
 	// run stops pulling new messages and waits, bounded, for in-flight Steps
