@@ -98,6 +98,26 @@ spec:
       backendRefs:
         - name: join
           port: 80
+    # A guest deleting itself; ahead of the public /api/join below, which
+    # carries no identity.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/join/me
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: TrafficPolicy
+            name: rider-jwt
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /me
+      backendRefs:
+        - name: join
+          port: 80
     # Public: guests have no token until they join.
     - matches:
         - path:

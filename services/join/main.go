@@ -27,12 +27,16 @@ import (
 	"github.com/day0ops/hail/services/join/internal/keycloak"
 )
 
+// maxThrottledIPs bounds the wrong-code buckets join keeps, one per client
+// IP.
+const maxThrottledIPs = 10000
+
 type config struct {
 	natsURL, publicURL, keycloakURL, tokenURL, historyURL string
 	joinSecret, adminSecret                               string
 	port, adminPort                                       string
-	guestCap, joinBurst                                   int
-	joinRate                                              float64
+	guestCap, joinBurst, invalidCodeBurst                 int
+	joinRate, invalidCodeRate                             float64
 	guestTTL, janitorInterval                             time.Duration
 }
 
@@ -66,6 +70,12 @@ func loadConfig() (config, error) {
 	}
 	if c.joinRate, err = strconv.ParseFloat(envOr("JOIN_RATE", "5"), 64); err != nil || c.joinRate <= 0 {
 		return config{}, errors.New("JOIN_RATE must be a positive number")
+	}
+	if c.invalidCodeBurst, err = strconv.Atoi(envOr("INVALID_CODE_BURST", "50")); err != nil || c.invalidCodeBurst < 1 {
+		return config{}, errors.New("INVALID_CODE_BURST must be a positive integer")
+	}
+	if c.invalidCodeRate, err = strconv.ParseFloat(envOr("INVALID_CODE_RATE", "5"), 64); err != nil || c.invalidCodeRate <= 0 {
+		return config{}, errors.New("INVALID_CODE_RATE must be a positive number")
 	}
 	if c.guestTTL, err = time.ParseDuration(envOr("GUEST_TTL", "4h")); err != nil || c.guestTTL <= 0 {
 		return config{}, errors.New("GUEST_TTL must be a positive duration")
@@ -119,11 +129,12 @@ func main() {
 			JoinSecret:  cfg.joinSecret,
 			AdminSecret: cfg.adminSecret,
 		},
-		History: &guests.HTTPHistory{BaseURL: cfg.historyURL},
-		Codes:   codes,
-		Cap:     cfg.guestCap,
-		TTL:     cfg.guestTTL,
-		Limiter: rate.NewLimiter(rate.Limit(cfg.joinRate), cfg.joinBurst),
+		History:        &guests.HTTPHistory{BaseURL: cfg.historyURL},
+		Codes:          codes,
+		Cap:            cfg.guestCap,
+		TTL:            cfg.guestTTL,
+		Limiter:        rate.NewLimiter(rate.Limit(cfg.joinRate), cfg.joinBurst),
+		InvalidLimiter: guests.NewIPLimiter(rate.Limit(cfg.invalidCodeRate), cfg.invalidCodeBurst, maxThrottledIPs),
 	}
 	h := &api.API{Guests: svc, Codes: codes, PublicURL: cfg.publicURL, Cap: cfg.guestCap}
 

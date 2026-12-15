@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,9 @@ const (
 // invalid_grant: wrong credentials, or a refresh token whose session or
 // user no longer exists.
 var ErrInvalidGrant = errors.New("keycloak: invalid grant")
+
+// ErrUserNotFound is returned by IsGuest when no user has the id.
+var ErrUserNotFound = errors.New("keycloak: user not found")
 
 // Credential is a user credential in a NewUser.
 type Credential struct {
@@ -288,6 +292,29 @@ func (c *Client) ListGuests(ctx context.Context) ([]User, error) {
 			return out, nil
 		}
 	}
+}
+
+// IsGuest reports whether the user with id has the guest attribute
+// "true". It returns ErrUserNotFound when there is no such user.
+func (c *Client) IsGuest(ctx context.Context, id string) (bool, error) {
+	resp, body, err := c.admin(ctx, http.MethodGet, "users/"+url.PathEscape(id), nil, nil)
+	if err != nil {
+		return false, err
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return false, ErrUserNotFound
+	default:
+		return false, fmt.Errorf("keycloak: get user status %d", resp.StatusCode)
+	}
+	var u struct {
+		Attributes map[string][]string `json:"attributes"`
+	}
+	if err := json.Unmarshal(body, &u); err != nil {
+		return false, fmt.Errorf("keycloak: decode user: %w", err)
+	}
+	return slices.Contains(u.Attributes["guest"], "true"), nil
 }
 
 // DeleteUser deletes the user with id. A user that is already gone counts

@@ -167,11 +167,12 @@ func TestSecretsNeverLogged(t *testing.T) {
 			JoinSecret:  testJoinSecret,
 			AdminSecret: testAdminSecret,
 		},
-		History: &guests.HTTPHistory{BaseURL: historySrv.URL},
-		Codes:   staticCodes{},
-		Cap:     100,
-		TTL:     4 * time.Hour,
-		Limiter: rate.NewLimiter(rate.Inf, 0),
+		History:        &guests.HTTPHistory{BaseURL: historySrv.URL},
+		Codes:          staticCodes{},
+		Cap:            100,
+		TTL:            4 * time.Hour,
+		Limiter:        rate.NewLimiter(rate.Inf, 0),
+		InvalidLimiter: guests.NewIPLimiter(rate.Inf, 0, 100),
 	}
 	a := &API{Guests: svc, Codes: staticCodes{}, PublicURL: "http://localhost:8080", Cap: 100}
 	pub, admin := a.PublicHandler(), a.AdminHandler()

@@ -45,6 +45,7 @@ func newFake(t *testing.T) *fakeKeycloak {
 	mux.HandleFunc("GET /auth/admin/realms/hail/users/count", f.admin(f.count))
 	mux.HandleFunc("GET /auth/admin/realms/hail/users", f.admin(f.list))
 	mux.HandleFunc("POST /auth/admin/realms/hail/users", f.admin(f.create))
+	mux.HandleFunc("GET /auth/admin/realms/hail/users/{id}", f.admin(f.get))
 	mux.HandleFunc("DELETE /auth/admin/realms/hail/users/{id}", f.admin(f.delete))
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -162,6 +163,18 @@ func (f *fakeKeycloak) create(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Location", "http://elsewhere:1234/auth/admin/realms/hail/users/new-id")
 	w.WriteHeader(http.StatusCreated)
+}
+
+func (f *fakeKeycloak) get(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.users {
+		if u["id"] == r.PathValue("id") {
+			writeJSON(w, http.StatusOK, u)
+			return
+		}
+	}
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "User not found"})
 }
 
 func (f *fakeKeycloak) delete(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +325,29 @@ func TestDeleteUserIgnoresMissing(t *testing.T) {
 	}
 	if len(f.deleted) != 1 || f.deleted[0] != "u-1" {
 		t.Fatalf("deleted = %v", f.deleted)
+	}
+}
+
+func TestIsGuestReadsAttribute(t *testing.T) {
+	f := newFake(t)
+	f.users = []map[string]any{
+		{"id": "g", "attributes": map[string][]string{"guest": {"true"}, "tier": {"beta"}}},
+		{"id": "r", "attributes": map[string][]string{"guest": {"false"}}},
+		{"id": "bare"},
+	}
+	c := f.client(nil)
+
+	for id, want := range map[string]bool{"g": true, "r": false, "bare": false} {
+		got, err := c.IsGuest(context.Background(), id)
+		if err != nil {
+			t.Fatalf("IsGuest(%s): %v", id, err)
+		}
+		if got != want {
+			t.Errorf("IsGuest(%s) = %v, want %v", id, got, want)
+		}
+	}
+	if _, err := c.IsGuest(context.Background(), "missing"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("IsGuest(missing): want ErrUserNotFound, got %v", err)
 	}
 }
 

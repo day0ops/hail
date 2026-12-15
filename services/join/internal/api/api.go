@@ -1,6 +1,6 @@
-// Package api serves join's HTTP API: guest join and refresh plus the
-// ops-only join code on the public port, and deleting every guest on an
-// admin port that no route exposes.
+// Package api serves join's HTTP API: guest join, refresh and self-delete
+// plus the ops-only join code on the public port, and deleting every guest
+// and rotating the code on an admin port that no route exposes.
 package api
 
 import (
@@ -9,8 +9,10 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/day0ops/hail/pkg/api"
 	"github.com/day0ops/hail/pkg/httpx"
@@ -19,10 +21,11 @@ import (
 
 // Guests is the part of guests.Service the API uses.
 type Guests interface {
-	Join(ctx context.Context, code string) (api.GuestTokens, error)
+	Join(ctx context.Context, code, clientIP string) (api.GuestTokens, error)
 	Refresh(ctx context.Context, refreshToken string) (api.GuestTokens, error)
 	Count(ctx context.Context) (int, error)
 	End(ctx context.Context) (int, error)
+	DeleteGuest(ctx context.Context, id string) error
 }
 
 // Codes reads and rotates the join code.
@@ -41,22 +44,25 @@ type API struct {
 	Cap int
 }
 
-// PublicHandler serves POST / (join), POST /refresh, and the ops-only
-// GET /code and POST /code/rotate, whose role check is the gateway's.
+// PublicHandler serves POST / (join), POST /refresh, DELETE /me (a guest
+// deleting itself), and the ops-only GET /code and POST /code/rotate, whose
+// role check is the gateway's.
 func (a *API) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /{$}", a.join)
 	mux.HandleFunc("POST /refresh", a.refresh)
+	mux.HandleFunc("DELETE /me", a.deleteMe)
 	mux.HandleFunc("GET /code", a.code)
 	mux.HandleFunc("POST /code/rotate", a.rotate)
 	return mux
 }
 
 // AdminHandler serves DELETE /guests, which deletes every guest and its
-// history.
+// history, and POST /code/rotate, for ops-api's end session.
 func (a *API) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("DELETE /guests", a.deleteGuests)
+	mux.HandleFunc("POST /code/rotate", a.rotate)
 	return mux
 }
 
@@ -66,7 +72,7 @@ func (a *API) join(w http.ResponseWriter, r *http.Request) {
 		invalidRequest(w, "body must be {\"code\": \"...\"}")
 		return
 	}
-	tok, err := a.Guests.Join(r.Context(), req.Code)
+	tok, err := a.Guests.Join(r.Context(), req.Code, clientIP(r))
 	var limited *guests.RateLimitedError
 	switch {
 	case err == nil:
@@ -81,6 +87,24 @@ func (a *API) join(w http.ResponseWriter, r *http.Request) {
 	default:
 		internal(w, err)
 	}
+}
+
+// clientIP is the address kgateway saw the request come from: the last
+// X-Forwarded-For entry, which kgateway appends (the waypoint appends none),
+// so a client of the gateway cannot forge it. Without one it is the peer
+// address.
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		last := xff[len(xff)-1]
+		last = last[strings.LastIndexByte(last, ',')+1:]
+		if ip, err := netip.ParseAddr(strings.TrimSpace(last)); err == nil {
+			return ip.Unmap().String()
+		}
+	}
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		return ap.Addr().Unmap().String()
+	}
+	return r.RemoteAddr
 }
 
 func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +122,33 @@ func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
 	default:
 		internal(w, err)
 	}
+}
+
+// deleteMe deletes the calling guest, identified by the gateway's rider
+// headers from its token.
+func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
+	rider, ok := httpx.RiderFrom(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", "missing rider identity")
+		return
+	}
+	if r.Header.Get(httpx.RiderGuestHeader) != "true" {
+		notGuest(w)
+		return
+	}
+	err := a.Guests.DeleteGuest(r.Context(), rider.ID)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, guests.ErrNotGuest):
+		notGuest(w)
+	default:
+		internal(w, err)
+	}
+}
+
+func notGuest(w http.ResponseWriter) {
+	httpx.WriteError(w, http.StatusForbidden, "not_guest", "only a guest can delete itself")
 }
 
 func (a *API) code(w http.ResponseWriter, r *http.Request) {

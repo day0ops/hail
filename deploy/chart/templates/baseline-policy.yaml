@@ -1,8 +1,10 @@
 # Spec 7.1 baseline: ops paths are reachable only through kgateway, which
-# enforces the ops role. Enforced by the waypoint only: join-l4 also blocks
-# direct pod-IP calls to join, while query-service has no L4 policy until the
-# lock-down task adds one.
+# enforces the ops role, except that ops-api rotates the join code on join's
+# admin port for end session. Enforced by the waypoint only: join-l4 also
+# blocks direct pod-IP calls to join, while query-service has no L4 policy
+# until the lock-down task adds one.
 {{- $ingress := printf "cluster.local/ns/%s/sa/ingress" .Release.Namespace }}
+{{- $opsPaths := list "/code" "/code/*" "/ops" "/ops/*" }}
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -26,4 +28,14 @@ spec:
               - {{ $ingress }}
       to:
         - operation:
-            paths: ["/code", "/code/*", "/ops", "/ops/*"]
+            notPorts: ["9090"]
+            paths: {{ $opsPaths | toJson }}
+    - from:
+        - source:
+            notPrincipals:
+              - {{ $ingress }}
+              - cluster.local/ns/{{ .Release.Namespace }}/sa/ops-api
+      to:
+        - operation:
+            ports: ["9090"]
+            paths: {{ $opsPaths | toJson }}

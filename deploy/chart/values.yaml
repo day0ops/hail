@@ -241,6 +241,11 @@ services:
       GUEST_TTL: "4h"
       JOIN_RATE: "5"
       JOIN_BURST: "10"
+      # Per client IP, spent only by wrong codes. An IP that empties its
+      # bucket gets 429 for every code, right or wrong, until it refills;
+      # other IPs are unaffected.
+      INVALID_CODE_RATE: "5"
+      INVALID_CODE_BURST: "50"
       JANITOR_INTERVAL: "1m"
   payment:
     ns: app

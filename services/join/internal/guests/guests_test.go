@@ -7,6 +7,7 @@ import (
 	"fmt"
 	mrand "math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,6 +83,18 @@ func (f *fakeKeycloak) ListGuests(context.Context) ([]keycloak.User, error) {
 		out = append(out, keycloak.User{ID: id, CreatedAt: u.created})
 	}
 	return out, nil
+}
+
+// IsGuest treats every created user as a guest unless its guest attribute
+// says otherwise.
+func (f *fakeKeycloak) IsGuest(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.users[id]
+	if !ok {
+		return false, keycloak.ErrUserNotFound
+	}
+	return u.rep.Attributes["guest"][0] == "true", nil
 }
 
 func (f *fakeKeycloak) DeleteUser(_ context.Context, id string) error {
@@ -174,6 +187,17 @@ type fakeCodes struct{}
 
 func (fakeCodes) Check(_ context.Context, c string) (bool, error) { return c == validCode, nil }
 
+// countingCodes counts the codes checked.
+type countingCodes struct{ checked int }
+
+func (c *countingCodes) Check(ctx context.Context, code string) (bool, error) {
+	c.checked++
+	return fakeCodes{}.Check(ctx, code)
+}
+
+// guestIP is the client IP joins come from unless a test says otherwise.
+const guestIP = "192.0.2.1"
+
 func newService(kc *fakeKeycloak, h *fakeHistory, now func() time.Time) *Service {
 	return &Service{
 		Keycloak: kc,
@@ -182,7 +206,9 @@ func newService(kc *fakeKeycloak, h *fakeHistory, now func() time.Time) *Service
 		Cap:      100,
 		TTL:      4 * time.Hour,
 		Limiter:  rate.NewLimiter(rate.Inf, 0),
-		Now:      now,
+		// Inf: only the throttling tests exhaust it.
+		InvalidLimiter: NewIPLimiter(rate.Inf, 0, 100),
+		Now:            now,
 	}
 }
 
@@ -195,7 +221,7 @@ func TestJoinCreatesGuestAndSignsIn(t *testing.T) {
 	kc := newFakeKeycloak(fixedNow())
 	s := newService(kc, &fakeHistory{}, fixedNow())
 
-	got, err := s.Join(context.Background(), validCode)
+	got, err := s.Join(context.Background(), validCode, guestIP)
 	if err != nil {
 		t.Fatalf("Join: %v", err)
 	}
@@ -253,7 +279,7 @@ func TestJoinPasswordsDiffer(t *testing.T) {
 	s := newService(kc, &fakeHistory{}, fixedNow())
 	seen := map[string]bool{}
 	for range 20 {
-		if _, err := s.Join(context.Background(), validCode); err != nil {
+		if _, err := s.Join(context.Background(), validCode, guestIP); err != nil {
 			t.Fatalf("Join: %v", err)
 		}
 	}
@@ -274,7 +300,7 @@ func TestBetaShareAboutAThird(t *testing.T) {
 
 	beta := 0
 	for range 1000 {
-		g, err := s.Join(context.Background(), validCode)
+		g, err := s.Join(context.Background(), validCode, guestIP)
 		if err != nil {
 			t.Fatalf("Join: %v", err)
 		}
@@ -291,7 +317,7 @@ func TestInvalidCodeRejected(t *testing.T) {
 	kc := newFakeKeycloak(fixedNow())
 	s := newService(kc, &fakeHistory{}, fixedNow())
 
-	if _, err := s.Join(context.Background(), "ZZZZZZ"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Join(context.Background(), "ZZZZZZ", guestIP); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("want ErrInvalidCode, got %v", err)
 	}
 	if len(kc.users) != 0 {
@@ -309,7 +335,7 @@ func TestJoinNeverExceedsCapUnderConcurrency(t *testing.T) {
 	errs := make(chan error, 200)
 	for range 200 {
 		wg.Go(func() {
-			_, err := s.Join(context.Background(), validCode)
+			_, err := s.Join(context.Background(), validCode, guestIP)
 			switch {
 			case errors.Is(err, ErrCapReached):
 				capped.Add(1)
@@ -337,11 +363,11 @@ func TestRateLimitedHasRetryAfter(t *testing.T) {
 	s.Limiter = rate.NewLimiter(5, 10)
 
 	for i := range 10 {
-		if _, err := s.Join(context.Background(), validCode); err != nil {
+		if _, err := s.Join(context.Background(), validCode, guestIP); err != nil {
 			t.Fatalf("join %d within the burst: %v", i, err)
 		}
 	}
-	_, err := s.Join(context.Background(), validCode)
+	_, err := s.Join(context.Background(), validCode, guestIP)
 	var rl *RateLimitedError
 	if !errors.As(err, &rl) {
 		t.Fatalf("want RateLimitedError, got %v", err)
@@ -360,15 +386,179 @@ func TestInvalidCodesNeverRateLimited(t *testing.T) {
 	s.Limiter = rate.NewLimiter(5, 10)
 
 	for i := range 100 {
-		if _, err := s.Join(context.Background(), "ZZZZZZ"); !errors.Is(err, ErrInvalidCode) {
+		if _, err := s.Join(context.Background(), "ZZZZZZ", guestIP); !errors.Is(err, ErrInvalidCode) {
 			t.Fatalf("wrong code %d: want ErrInvalidCode, got %v", i, err)
 		}
 	}
 	// Wrong guesses spent none of the burst, so real guests still get in.
 	for i := range 10 {
-		if _, err := s.Join(context.Background(), validCode); err != nil {
+		if _, err := s.Join(context.Background(), validCode, guestIP); err != nil {
 			t.Fatalf("valid join %d after wrong guesses: %v", i, err)
 		}
+	}
+}
+
+// TestDrainedIPIsRefusedBeforeItsCodeIsChecked spends one IP's wrong-code
+// burst: its next codes, even the right one, get 429 without being
+// checked, while another IP still joins.
+func TestDrainedIPIsRefusedBeforeItsCodeIsChecked(t *testing.T) {
+	kc := newFakeKeycloak(fixedNow())
+	s := newService(kc, &fakeHistory{}, fixedNow())
+	s.InvalidLimiter = NewIPLimiter(5, 50, 100)
+	codes := &countingCodes{}
+	s.Codes = codes
+
+	for i := range 50 {
+		if _, err := s.Join(context.Background(), "ZZZZZZ", guestIP); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("wrong code %d within the burst: want ErrInvalidCode, got %v", i, err)
+		}
+	}
+	for _, c := range []string{"ZZZZZZ", validCode} {
+		_, err := s.Join(context.Background(), c, guestIP)
+		var rl *RateLimitedError
+		if !errors.As(err, &rl) {
+			t.Fatalf("code %s from the drained IP: want RateLimitedError, got %v", c, err)
+		}
+		if rl.RetryAfter <= 0 || rl.RetryAfter > 200*time.Millisecond {
+			t.Fatalf("want a retry-after within 200ms at 5/s, got %v", rl.RetryAfter)
+		}
+	}
+	if codes.checked != 50 {
+		t.Fatalf("codes checked = %d, want 50: the drained IP's codes must not be checked", codes.checked)
+	}
+	if len(kc.users) != 0 {
+		t.Fatal("the drained IP joined")
+	}
+	if _, err := s.Join(context.Background(), validCode, "192.0.2.2"); err != nil {
+		t.Fatalf("right code from another IP: %v", err)
+	}
+}
+
+// TestDrainedIPJoinsOnceRefilled waits out the retry-after of a drained IP,
+// which then joins with the right code.
+func TestDrainedIPJoinsOnceRefilled(t *testing.T) {
+	now := fixedNow()()
+	clock := func() time.Time { return now }
+	kc := newFakeKeycloak(clock)
+	s := newService(kc, &fakeHistory{}, clock)
+	s.InvalidLimiter = NewIPLimiter(5, 1, 100)
+
+	if _, err := s.Join(context.Background(), "ZZZZZZ", guestIP); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("wrong code: want ErrInvalidCode, got %v", err)
+	}
+	_, err := s.Join(context.Background(), validCode, guestIP)
+	var rl *RateLimitedError
+	if !errors.As(err, &rl) {
+		t.Fatalf("right code from the drained IP: want RateLimitedError, got %v", err)
+	}
+	now = now.Add(rl.RetryAfter)
+	if _, err := s.Join(context.Background(), validCode, guestIP); err != nil {
+		t.Fatalf("right code after the retry-after: %v", err)
+	}
+}
+
+// TestValidJoinsNeverTouchTheIPLimiter sends 200 right codes from one IP
+// with a one-token wrong-code bucket: none is throttled, and no bucket is
+// made.
+func TestValidJoinsNeverTouchTheIPLimiter(t *testing.T) {
+	kc := newFakeKeycloak(fixedNow())
+	s := newService(kc, &fakeHistory{}, fixedNow())
+	s.InvalidLimiter = NewIPLimiter(5, 1, 100)
+
+	joined, capped := 0, 0
+	for i := range 200 {
+		_, err := s.Join(context.Background(), validCode, guestIP)
+		switch {
+		case err == nil:
+			joined++
+		case errors.Is(err, ErrCapReached):
+			capped++
+		default:
+			t.Fatalf("valid join %d: %v", i, err)
+		}
+	}
+	if joined != 100 || capped != 100 {
+		t.Fatalf("joined %d, capped %d; want 100 and 100", joined, capped)
+	}
+	if n := len(s.InvalidLimiter.byIP); n != 0 {
+		t.Fatalf("valid joins made %d wrong-code buckets, want 0", n)
+	}
+}
+
+func TestIPLimiterForgetsRefilledBuckets(t *testing.T) {
+	now := fixedNow()()
+	l := NewIPLimiter(5, 10, 100)
+	for i := range 3 {
+		if err := l.Spend(fmt.Sprintf("192.0.2.%d", i), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 10 tokens at 5/s refill in 2s: the old buckets are dropped as soon as
+	// a new IP needs one.
+	if err := l.Spend("198.51.100.1", now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(l.byIP); n != 1 {
+		t.Fatalf("buckets after refill = %d, want 1", n)
+	}
+}
+
+func TestIPLimiterIsBounded(t *testing.T) {
+	now := fixedNow()()
+	l := NewIPLimiter(5, 10, 3)
+	for i := range 10 {
+		if err := l.Spend(fmt.Sprintf("192.0.2.%d", i), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(l.byIP); n != 3 {
+		t.Fatalf("buckets = %d, want the bound of 3", n)
+	}
+	for i := 7; i < 10; i++ {
+		if _, ok := l.byIP[fmt.Sprintf("192.0.2.%d", i)]; !ok {
+			t.Fatalf("bucket of 192.0.2.%d evicted, want the 3 most recent kept", i)
+		}
+	}
+}
+
+func TestDeleteGuestDeletesHistoryThenUser(t *testing.T) {
+	kc := newFakeKeycloak(fixedNow())
+	var events []string
+	kc.events = &events
+	h := &fakeHistory{events: &events}
+	s := newService(kc, h, fixedNow())
+	tok, err := s.Join(context.Background(), validCode, guestIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tok.Guest.ID
+
+	if err := s.DeleteGuest(context.Background(), id); err != nil {
+		t.Fatalf("DeleteGuest: %v", err)
+	}
+	if want := []string{"history:" + id, "user:" + id}; !slices.Equal(events, want) {
+		t.Fatalf("events = %v, want %v", events, want)
+	}
+	// Gone already: nothing to delete, and no error.
+	if err := s.DeleteGuest(context.Background(), id); err != nil {
+		t.Fatalf("DeleteGuest again: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("second delete touched something: %v", events)
+	}
+}
+
+func TestDeleteGuestRefusesRegularRider(t *testing.T) {
+	kc := newFakeKeycloak(fixedNow())
+	kc.users["rider"] = fakeUser{rep: keycloak.NewUser{Attributes: map[string][]string{"guest": {"false"}}}}
+	h := &fakeHistory{}
+	s := newService(kc, h, fixedNow())
+
+	if err := s.DeleteGuest(context.Background(), "rider"); !errors.Is(err, ErrNotGuest) {
+		t.Fatalf("want ErrNotGuest, got %v", err)
+	}
+	if len(h.deleted) != 0 || len(kc.deleted) != 0 {
+		t.Fatalf("deleted history %v, users %v", h.deleted, kc.deleted)
 	}
 }
 
@@ -377,7 +567,7 @@ func TestRefreshAfterDeleteIsSessionEnded(t *testing.T) {
 	s := newService(kc, &fakeHistory{}, fixedNow())
 	ctx := context.Background()
 
-	g, err := s.Join(ctx, validCode)
+	g, err := s.Join(ctx, validCode, guestIP)
 	if err != nil {
 		t.Fatalf("Join: %v", err)
 	}
@@ -407,12 +597,12 @@ func TestJanitorDeletesExpiredGuestsWithHistory(t *testing.T) {
 	s := newService(kc, h, clock)
 	ctx := context.Background()
 
-	old, err := s.Join(ctx, validCode)
+	old, err := s.Join(ctx, validCode, guestIP)
 	if err != nil {
 		t.Fatalf("Join: %v", err)
 	}
 	now = now.Add(3 * time.Hour)
-	fresh, err := s.Join(ctx, validCode)
+	fresh, err := s.Join(ctx, validCode, guestIP)
 	if err != nil {
 		t.Fatalf("Join: %v", err)
 	}
@@ -442,7 +632,7 @@ func TestJanitorKeepsUserWhenHistoryDeleteFails(t *testing.T) {
 	s := newService(kc, h, clock)
 	ctx := context.Background()
 
-	g, err := s.Join(ctx, validCode)
+	g, err := s.Join(ctx, validCode, guestIP)
 	if err != nil {
 		t.Fatalf("Join: %v", err)
 	}
@@ -473,7 +663,7 @@ func TestEndDeletesAllGuests(t *testing.T) {
 	ctx := context.Background()
 
 	for range 5 {
-		if _, err := s.Join(ctx, validCode); err != nil {
+		if _, err := s.Join(ctx, validCode, guestIP); err != nil {
 			t.Fatalf("Join: %v", err)
 		}
 	}
@@ -491,7 +681,7 @@ func TestJoinDeletesUserWhenSignInFails(t *testing.T) {
 	kc.failGrant = true
 	s := newService(kc, &fakeHistory{}, fixedNow())
 
-	if _, err := s.Join(context.Background(), validCode); err == nil {
+	if _, err := s.Join(context.Background(), validCode, guestIP); err == nil {
 		t.Fatal("want an error when sign-in fails")
 	}
 	if len(kc.users) != 0 || len(kc.deleted) != 1 {
@@ -506,7 +696,7 @@ func TestJoinSurvivesCancelledRequest(t *testing.T) {
 	cancel()
 
 	// The guest is created and signed in, so no orphan holds a cap slot.
-	if _, err := s.Join(ctx, validCode); err != nil {
+	if _, err := s.Join(ctx, validCode, guestIP); err != nil {
 		t.Fatalf("Join with a cancelled request: %v", err)
 	}
 	if len(kc.users) != 1 || len(kc.grants) != 1 {
@@ -517,7 +707,7 @@ func TestJoinSurvivesCancelledRequest(t *testing.T) {
 func TestJanitorKeepsGuestWithoutCreatedTime(t *testing.T) {
 	kc := newFakeKeycloak(fixedNow())
 	s := newService(kc, &fakeHistory{}, fixedNow())
-	g, err := s.Join(context.Background(), validCode)
+	g, err := s.Join(context.Background(), validCode, guestIP)
 	if err != nil {
 		t.Fatalf("Join: %v", err)
 	}
@@ -541,7 +731,7 @@ func TestEndDeletesGuestRidesLast(t *testing.T) {
 	s := newService(kc, h, fixedNow())
 	ctx := context.Background()
 
-	g, err := s.Join(ctx, validCode)
+	g, err := s.Join(ctx, validCode, guestIP)
 	if err != nil {
 		t.Fatalf("Join: %v", err)
 	}
@@ -560,7 +750,7 @@ func TestEndSurfacesGuestRidesError(t *testing.T) {
 	s := newService(kc, h, fixedNow())
 	ctx := context.Background()
 
-	if _, err := s.Join(ctx, validCode); err != nil {
+	if _, err := s.Join(ctx, validCode, guestIP); err != nil {
 		t.Fatalf("Join: %v", err)
 	}
 	n, err := s.End(ctx)

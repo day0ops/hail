@@ -33,15 +33,17 @@ const (
 	joinTimeout = 10 * time.Second
 )
 
-// Errors returned by Join and Refresh.
+// Errors returned by Join, Refresh and DeleteGuest.
 var (
 	ErrInvalidCode  = errors.New("guests: invalid join code")
 	ErrCapReached   = errors.New("guests: guest cap reached")
 	ErrSessionEnded = errors.New("guests: guest session ended")
+	ErrNotGuest     = errors.New("guests: not a guest")
 )
 
 // RateLimitedError is returned by Join when the global join rate is
-// exceeded. RetryAfter is when the next join would be admitted.
+// exceeded, or when the client IP has spent its wrong-code burst. RetryAfter
+// is when the next attempt would be admitted.
 type RateLimitedError struct {
 	RetryAfter time.Duration
 }
@@ -56,6 +58,7 @@ type Keycloak interface {
 	CountGuests(ctx context.Context) (int, error)
 	CreateUser(ctx context.Context, u keycloak.NewUser) (string, error)
 	ListGuests(ctx context.Context) ([]keycloak.User, error)
+	IsGuest(ctx context.Context, id string) (bool, error)
 	DeleteUser(ctx context.Context, id string) error
 	PasswordGrant(ctx context.Context, username, password string) (keycloak.Tokens, error)
 	Refresh(ctx context.Context, refreshToken string) (keycloak.Tokens, error)
@@ -87,6 +90,10 @@ type Service struct {
 	TTL time.Duration
 	// Limiter is the global join rate, shared by every caller.
 	Limiter *rate.Limiter
+	// InvalidLimiter holds a wrong-code bucket per client IP. Only wrong
+	// codes spend from it; once an IP's bucket is empty, that IP's codes are
+	// refused before they are checked, so a guesser learns nothing more.
+	InvalidLimiter *IPLimiter
 	// Rand defaults to crypto/rand.Reader.
 	Rand io.Reader
 	// Now defaults to time.Now.
@@ -97,19 +104,26 @@ type Service struct {
 	capMu sync.Mutex
 }
 
-// Join admits one guest: it checks the code and then the rate, creates a
+// Join admits one guest from clientIP: unless clientIP has spent its
+// wrong-code burst, it checks the code and then the global rate, creates a
 // Keycloak guest user under the cap and signs it in.
-func (s *Service) Join(ctx context.Context, code string) (api.GuestTokens, error) {
-	// The code is checked first so wrong guesses can't spend the room's
-	// join rate and lock real guests out with 429s.
+func (s *Service) Join(ctx context.Context, code, clientIP string) (api.GuestTokens, error) {
+	if d := s.InvalidLimiter.Blocked(clientIP, s.now()); d > 0 {
+		return api.GuestTokens{}, &RateLimitedError{RetryAfter: d}
+	}
+	// The code is checked before the global rate so wrong guesses can't
+	// spend the room's join rate and lock real guests out with 429s.
 	ok, err := s.Codes.Check(ctx, code)
 	if err != nil {
 		return api.GuestTokens{}, err
 	}
 	if !ok {
+		if err := s.InvalidLimiter.Spend(clientIP, s.now()); err != nil {
+			return api.GuestTokens{}, err
+		}
 		return api.GuestTokens{}, ErrInvalidCode
 	}
-	if err := s.admit(); err != nil {
+	if err := admit(s.Limiter, s.now()); err != nil {
 		return api.GuestTokens{}, err
 	}
 
@@ -136,9 +150,8 @@ func (s *Service) Join(ctx context.Context, code string) (api.GuestTokens, error
 	return toAPI(tok), nil
 }
 
-func (s *Service) admit() error {
-	now := s.now()
-	r := s.Limiter.ReserveN(now, 1)
+func admit(l *rate.Limiter, now time.Time) error {
+	r := l.ReserveN(now, 1)
 	if !r.OK() {
 		return &RateLimitedError{RetryAfter: time.Second}
 	}
@@ -211,6 +224,30 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (api.GuestTo
 // Count returns the number of live guests.
 func (s *Service) Count(ctx context.Context) (int, error) {
 	return s.Keycloak.CountGuests(ctx)
+}
+
+// DeleteGuest deletes guest id's history and then the user, for a guest
+// leaving on its own. It returns ErrNotGuest unless Keycloak says id is a
+// guest, so a forged guest header can never delete a regular rider. A user
+// already gone counts as deleted.
+func (s *Service) DeleteGuest(ctx context.Context, id string) error {
+	guest, err := s.Keycloak.IsGuest(ctx, id)
+	if errors.Is(err, keycloak.ErrUserNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !guest {
+		return ErrNotGuest
+	}
+	if err := s.History.DeleteRider(ctx, id); err != nil {
+		return fmt.Errorf("guests: delete history of %s: %w", id, err)
+	}
+	if err := s.Keycloak.DeleteUser(ctx, id); err != nil {
+		return fmt.Errorf("guests: delete user %s: %w", id, err)
+	}
+	return nil
 }
 
 // Sweep deletes every guest older than TTL with its history, and returns
