@@ -22,11 +22,13 @@ import (
 // ReplaySubject is the OPS subject published once when the replay finishes.
 const ReplaySubject = "ops.replay"
 
-// ReplayEvent is the ops.replay telemetry payload.
+// ReplayEvent is the ops.replay telemetry payload. Pod names the replica
+// that replayed, since every replica publishes its own.
 type ReplayEvent struct {
-	Replayed   int   `json:"replayed"`
-	Total      int   `json:"total"`
-	DurationMs int64 `json:"durationMs"`
+	Replayed   int    `json:"replayed"`
+	Total      int    `json:"total"`
+	DurationMs int64  `json:"durationMs"`
+	Pod        string `json:"pod"`
 }
 
 // Feed drives a Projection from NATS.
@@ -34,6 +36,8 @@ type Feed struct {
 	JS   jetstream.JetStream
 	KV   jetstream.KeyValue
 	Proj *projection.Projection
+	// Pod is this replica's pod name, reported on ops.replay.
+	Pod string
 
 	// StartGate, if set, holds back the RIDES consumer until it is closed or
 	// the context ends. Tests use it to observe the not-ready state.
@@ -88,7 +92,7 @@ func (f *Feed) followRides(ctx context.Context) error {
 		if f.ridesCaughtUp.Swap(true) {
 			return
 		}
-		ev := ReplayEvent{Replayed: replayed, Total: total, DurationMs: time.Since(start).Milliseconds()}
+		ev := ReplayEvent{Replayed: replayed, Total: total, DurationMs: time.Since(start).Milliseconds(), Pod: f.Pod}
 		if err := natsx.Publish(ctx, f.JS, ReplaySubject, ev); err != nil {
 			log.Printf("query: publish %s: %v", ReplaySubject, err)
 		}

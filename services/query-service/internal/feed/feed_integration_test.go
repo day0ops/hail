@@ -88,7 +88,7 @@ func TestCatchUpGatesReadinessAndServesSnapshot(t *testing.T) {
 
 	gate := make(chan struct{})
 	proj := projection.New()
-	f := &feed.Feed{JS: js, KV: positions, Proj: proj, StartGate: gate}
+	f := &feed.Feed{JS: js, KV: positions, Proj: proj, Pod: "query-service-0", StartGate: gate}
 	ready := func() bool { return f.Ready() && nc.IsConnected() }
 	srv := httptest.NewServer(httpx.NewServer(":0", stream.Handler(proj, time.Hour), ready).Handler)
 	defer srv.Close()
@@ -182,7 +182,7 @@ func TestCatchUpGatesReadinessAndServesSnapshot(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	var replay feed.ReplayEvent
-	if err := json.Unmarshal(msg.Data, &replay); err != nil || replay.Replayed != 1000 || replay.Total != 1000 {
+	if err := json.Unmarshal(msg.Data, &replay); err != nil || replay.Replayed != 1000 || replay.Total != 1000 || replay.Pod != "query-service-0" {
 		t.Fatalf("ops.replay = %s (%v)", msg.Data, err)
 	}
 }

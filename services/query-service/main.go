@@ -54,7 +54,12 @@ func main() {
 	}
 
 	proj := projection.New()
-	f := &feed.Feed{JS: js, KV: positions, Proj: proj}
+	// A pod's hostname is its name.
+	pod, err := os.Hostname()
+	if err != nil {
+		log.Fatalf("query: hostname: %v", err)
+	}
+	f := &feed.Feed{JS: js, KV: positions, Proj: proj, Pod: pod}
 
 	ready := func() bool { return f.Ready() && nc.IsConnected() }
 	httpSrv := httpx.NewServer(":"+port, stream.Handler(proj, stream.DefaultHeartbeat), ready)
