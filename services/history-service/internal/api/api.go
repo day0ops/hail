@@ -28,6 +28,12 @@ type Store interface {
 	Get(ctx context.Context, riderID, tripID string) (store.Ride, error)
 	DeleteRider(ctx context.Context, riderID string) (int64, error)
 	DeleteGuests(ctx context.Context) (int64, error)
+	Ping(ctx context.Context) error
+}
+
+// DBHealth is the GET /db body when the database answers.
+type DBHealth struct {
+	OK bool `json:"ok"`
 }
 
 // API serves the history endpoints over a Store.
@@ -45,12 +51,13 @@ func (a *API) PublicHandler() http.Handler {
 	return mux
 }
 
-// AdminHandler serves the internal deletes: DELETE /riders/{riderId} and
-// DELETE /guest-rides.
+// AdminHandler serves the internal deletes, DELETE /riders/{riderId} and
+// DELETE /guest-rides, and GET /db, ops-api's database health check.
 func (a *API) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("DELETE /riders/{riderId}", a.deleteRider)
 	mux.HandleFunc("DELETE /guest-rides", a.deleteGuests)
+	mux.HandleFunc("GET /db", a.db)
 	return mux
 }
 
@@ -123,6 +130,15 @@ func (a *API) deleteGuests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, api.HistoryDeleted{Deleted: n})
+}
+
+func (a *API) db(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.Ping(r.Context()); err != nil {
+		log.Printf("history: %v", err)
+		httpx.WriteError(w, http.StatusServiceUnavailable, "db_unavailable", "the database is not answering")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, DBHealth{OK: true})
 }
 
 // parseLimit returns the page size for raw, clamped to 1..maxLimit.

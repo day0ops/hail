@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,8 +20,11 @@ import (
 
 // fakeStore mirrors store.Store's ordering and keyset semantics in memory.
 type fakeStore struct {
-	rides []store.Ride
+	rides   []store.Ride
+	pingErr error
 }
+
+func (f *fakeStore) Ping(context.Context) error { return f.pingErr }
 
 func (f *fakeStore) List(_ context.Context, riderID string, before *store.Cursor, limit int) ([]store.Ride, *store.Cursor, error) {
 	var mine []store.Ride
@@ -292,6 +296,27 @@ func TestAdminDeletes(t *testing.T) {
 	}
 	if rec := get(t, h, "/rides", "y"); rec.Code == http.StatusOK {
 		t.Fatal("admin handler serves public routes")
+	}
+}
+
+func TestDBHealth(t *testing.T) {
+	f := &fakeStore{}
+	h := (&api.API{Store: f}).AdminHandler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/db", nil))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
+		t.Fatalf("healthy: %d %s", rec.Code, rec.Body)
+	}
+
+	f.pingErr = errors.New("connection refused")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/db", nil))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"db_unavailable"`) {
+		t.Fatalf("down: %d %s", rec.Code, rec.Body)
+	}
+	if rec := get(t, (&api.API{Store: f}).PublicHandler(), "/db", "r1"); rec.Code == http.StatusOK || rec.Code == http.StatusServiceUnavailable {
+		t.Fatalf("public handler serves /db: %d", rec.Code)
 	}
 }
 

@@ -169,7 +169,8 @@ func (s *Store) UpsertTerminal(ctx context.Context, tripID string, status string
 			driver_name = EXCLUDED.driver_name,
 			driver_car = EXCLUDED.driver_car,
 			driver_color = EXCLUDED.driver_color,
-			driver_plate = EXCLUDED.driver_plate`,
+			driver_plate = EXCLUDED.driver_plate,
+			updated_at = now()`,
 		tripID, sum.RiderID, sum.Guest, status,
 		sum.Pickup.Lat, sum.Pickup.Lng, sum.Pickup.Label, sum.Dropoff.Lat, sum.Dropoff.Lng, sum.Dropoff.Label,
 		sum.RequestedAt, sum.StartedAt, sum.EndedAt, durationSeconds, sum.DistanceMeters,
@@ -195,7 +196,8 @@ func (s *Store) UpsertPayment(ctx context.Context, tripID string, status string,
 		INSERT INTO rides (trip_id, payment_status, provider_ref) VALUES ($1, $2, $3)
 		ON CONFLICT (trip_id) DO UPDATE SET
 			payment_status = EXCLUDED.payment_status,
-			provider_ref = EXCLUDED.provider_ref`,
+			provider_ref = EXCLUDED.provider_ref,
+			updated_at = now()`,
 		tripID, status, ref,
 	)
 	if err != nil {
@@ -274,13 +276,31 @@ func (s *Store) DeleteRider(ctx context.Context, riderID string) (int64, error) 
 	return tag.RowsAffected(), nil
 }
 
-// DeleteGuests deletes every guest's rows and returns how many it deleted.
+// StalePaymentOnlyAge is how long a payment-only row (status still NULL)
+// may wait for its terminal event before DeleteGuests prunes it.
+const StalePaymentOnlyAge = time.Minute
+
+// DeleteGuests deletes every guest's rows, plus payment-only rows older
+// than StalePaymentOnlyAge: those carry no rider, so a guest's could not be
+// told apart, and after a reset purges RIDES their terminal event never
+// comes. It returns how many rows it deleted.
 func (s *Store) DeleteGuests(ctx context.Context) (int64, error) {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM rides WHERE guest`)
+	tag, err := s.Pool.Exec(ctx, `
+		DELETE FROM rides
+		WHERE guest OR (status IS NULL AND updated_at < now() - make_interval(secs => $1))`,
+		StalePaymentOnlyAge.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("store: delete guests: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// Ping checks that the database answers.
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.Pool.Ping(ctx); err != nil {
+		return fmt.Errorf("store: ping: %w", err)
+	}
+	return nil
 }
 
 func scanRide(row pgx.CollectableRow) (Ride, error) {

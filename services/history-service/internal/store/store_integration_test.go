@@ -187,3 +187,57 @@ func TestDeleteRiderAndGuests(t *testing.T) {
 		t.Fatalf("rows left = %v, want [b1]", left)
 	}
 }
+
+func TestGuestRidesPrunesStaleNullStatusRows(t *testing.T) {
+	ctx := context.Background()
+	s, pool := newStore(t)
+	if err := s.UpsertTerminal(ctx, "kept", store.StatusCompleted, summary("bob", false, time.Now()), 60); err != nil {
+		t.Fatal(err)
+	}
+	for _, trip := range []string{"stale", "fresh", "stale-then-terminal"} {
+		if err := s.UpsertPayment(ctx, trip, store.PaymentPaid, "ch_"+trip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE rides SET updated_at = now() - interval '2 minutes'
+		WHERE trip_id IN ('stale', 'stale-then-terminal', 'kept')`); err != nil {
+		t.Fatal(err)
+	}
+	// Its terminal event lands: no longer payment-only, so never pruned.
+	if err := s.UpsertTerminal(ctx, "stale-then-terminal", store.StatusCompleted, summary("bob", false, time.Now()), 60); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := s.DeleteGuests(ctx); err != nil || n != 1 {
+		t.Fatalf("DeleteGuests = %d, %v, want 1", n, err)
+	}
+	var left []string
+	rows, err := pool.Query(ctx, "SELECT trip_id FROM rides WHERE trip_id NOT LIKE 'seed-%' ORDER BY trip_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(left) != "[fresh kept stale-then-terminal]" {
+		t.Fatalf("rows left = %v, want [fresh kept stale-then-terminal]", left)
+	}
+}
+
+func TestPing(t *testing.T) {
+	s, pool := newStore(t)
+	if err := s.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping: %v", err)
+	}
+	pool.Close()
+	if err := s.Ping(context.Background()); err == nil {
+		t.Fatal("Ping on a closed pool: want an error")
+	}
+}
