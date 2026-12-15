@@ -99,11 +99,13 @@ down:
 e2e:
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 90m
 
-# Needs `make up`; books a ride in the browser through to completion with
-# Playwright, on desktop and phone viewports in both themes. Not part of
-# `make e2e`, and never run alongside it: both book rides as the same demo
-# riders, and one rider can hold only one active ride. Chromium is installed
-# on first use; screenshots land in web/e2e/screenshots/.
+# Needs `make up`; drives the browser with Playwright on desktop and phone
+# viewports in both themes: booking a ride to completion, trip history, and
+# guest join (which port-forwards join's admin port with kubectl to delete
+# the guests it creates). Not part of `make e2e`, and never run alongside it:
+# both book rides as the same demo riders, and one rider can hold only one
+# active ride. Chromium is installed on first use; screenshots land in
+# web/e2e/screenshots/.
 PUBLIC_URL ?= http://localhost:8080
 
 e2e-ui: web-deps

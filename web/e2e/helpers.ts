@@ -1,11 +1,23 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 
 /** Per-project options: which demo rider logs in and which app theme is shown. */
 export interface RideOptions {
   rider: string;
   theme: "night" | "soft";
 }
+
+/** The suite's test, with the per-project rider and theme options. */
+export const test = base.extend<RideOptions>({
+  rider: ["demo-rider-1", { option: true }],
+  theme: ["night", { option: true }],
+});
+
+/** Screenshot root; each project writes to its own subdirectory. */
+export const SCREENSHOTS = fileURLToPath(new URL("screenshots/", import.meta.url));
 
 /** Where the suite points; `make e2e-ui` passes PUBLIC_URL through. */
 export const PUBLIC_URL = (process.env.PUBLIC_URL ?? "http://localhost:8080").replace(/\/$/, "");
@@ -34,6 +46,9 @@ export const MAX_TRIP_METERS = 3000;
 
 /** Slack per wait for matching, event delivery and the browser. */
 export const MARGIN_S = 30;
+
+/** Longest wait from booking to a matched driver. */
+export const MATCH_S = 30;
 
 /** Longest ensureRiderIdle can take: a leftover trip already in progress runs to its end. */
 export const IDLE_WAIT_S = legSeconds(MAX_TRIP_METERS, PACING.tripTargetS) + MARGIN_S;
@@ -128,14 +143,14 @@ export function watchPage(page: Page): { errors: string[]; foreign: string[] } {
   return { errors, foreign };
 }
 
-/** Logs in through the real Keycloak page the app redirects to. */
-export async function login(page: Page, username: string): Promise<void> {
-  await page.goto("/ride");
+/** Opens path and logs in through the real Keycloak page the app redirects to, landing back on path. */
+export async function login(page: Page, username: string, path = "/ride"): Promise<void> {
+  await page.goto(path);
   await page.waitForURL(/\/auth\/realms\/hail\//);
   await page.locator("#username").fill(username);
   await page.locator("#password").fill(fixturePassword());
   await page.locator("#kc-login").click();
-  await page.waitForURL(/\/ride$/);
+  await page.waitForURL((url) => url.pathname === path);
 }
 
 /** The ride panel: the floating card on desktop, the bottom sheet on phones. */
@@ -217,4 +232,101 @@ export function expectCarVisible(page: Page, phone: boolean): Promise<void> {
 /** Asserts the pickup pin lies wholly inside the unobscured map area. */
 export function expectPickupVisible(page: Page, phone: boolean): Promise<void> {
   return expectUnobscured(page, phone, page.locator(".pin--pickup .pin__mark"), "pickup pin");
+}
+
+/** Authorized JSON call to the public API for housekeeping, failing on any non-2xx status. */
+async function apiJSON<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${PUBLIC_URL}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+/** A past ride as the history API returns it; only the fields the suite reads. */
+export interface HistoryRow {
+  tripId: string;
+  status: "completed" | "cancelled" | "no_driver";
+  paymentStatus: string;
+  pickup: { label: string };
+  dropoff: { label: string };
+  fareCents: number;
+  currency: string;
+  pricingVersion: string;
+  driver?: { name: string; car: string; color: string; plate: string };
+}
+
+/** The first page of username's ride history, newest first, at the app's page size. */
+export async function historyFirstPage(username: string, limit: number): Promise<{ rides: HistoryRow[]; nextCursor?: string }> {
+  return apiJSON(await apiToken(username), "GET", `/api/history/rides?limit=${limit}`);
+}
+
+/**
+ * Makes sure username has more than one page of history, so infinite scroll
+ * has a second page to load on a fresh install: books and at once cancels
+ * rides until the first page has a next cursor. Cancelled rides need no driver.
+ */
+export async function ensureSecondHistoryPage(username: string, pageSize: number): Promise<void> {
+  const token = await apiToken(username);
+  // pageSize + 1 rides give a second page even from an empty history.
+  const maxRides = pageSize + 1;
+  for (let booked = 0; !(await historyFirstPage(username, pageSize)).nextCursor; booked++) {
+    if (booked === maxRides) throw new Error(`${username} has no second history page after ${maxRides} top-up rides`);
+    await ensureRiderIdle(username);
+    const quote = await apiJSON<{ quoteToken: string }>(token, "POST", "/api/trips/quotes", {
+      pickup: { lat: 37.7599, lng: -122.4148, label: "Mission" },
+      dropoff: { lat: 37.743, lng: -122.415, label: "Bernal Heights" },
+    });
+    const tripId = randomUUID();
+    await apiJSON(token, "POST", "/api/trips/rides", { tripId, quoteToken: quote.quoteToken });
+    await ensureRiderIdle(username);
+    await expect
+      .poll(async () => (await fetch(`${PUBLIC_URL}/api/history/rides/${tripId}`, { headers: { Authorization: `Bearer ${token}` } })).status, {
+        message: `history row for ${tripId}`,
+        timeout: MARGIN_S * 1000,
+      })
+      .toBe(200);
+  }
+}
+
+/** The presenter's join code state from GET /api/join/code, as ops. */
+export async function fetchJoinCode(): Promise<{ code: string; joinUrl: string; guests: number; cap: number }> {
+  return apiJSON(await apiToken("ops"), "GET", "/api/join/code");
+}
+
+/**
+ * Deletes every guest and its history through join's admin DELETE /guests.
+ * No route exposes that port, so this port-forwards to it like the Go suite.
+ */
+export async function endGuestSession(): Promise<void> {
+  const context = process.env.KUBE_CONTEXT ?? "kind-hail";
+  const pf = spawn("kubectl", ["--context", context, "-n", "rideshare", "port-forward", "svc/join", ":9090"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    const port = await new Promise<string>((resolve, reject) => {
+      let out = "";
+      let err = "";
+      const timer = setTimeout(() => reject(new Error(`port-forward to join not ready: ${err}`)), 20_000);
+      pf.stdout.on("data", (chunk: Buffer) => {
+        out += chunk.toString();
+        const m = /Forwarding from 127\.0\.0\.1:(\d+)/.exec(out);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]!);
+        }
+      });
+      pf.stderr.on("data", (chunk: Buffer) => (err += chunk.toString()));
+      pf.on("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`port-forward to join exited ${code}: ${err}`));
+      });
+    });
+    const res = await fetch(`http://127.0.0.1:${port}/guests`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`DELETE /guests: HTTP ${res.status}`);
+  } finally {
+    pf.kill();
+  }
 }

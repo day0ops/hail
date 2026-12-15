@@ -1,5 +1,4 @@
-import { fileURLToPath } from "node:url";
-import { test as base, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   ensureRiderIdle,
   IDLE_WAIT_S,
@@ -8,29 +7,23 @@ import {
   legSeconds,
   login,
   MARGIN_S,
+  MATCH_S,
   MAX_ROAD_METERS,
   MAX_TRIP_METERS,
   PACING,
   ridePanel,
+  SCREENSHOTS,
   settled,
+  test,
   watchPage,
-  type RideOptions,
 } from "./helpers";
 
-const test = base.extend<RideOptions>({
-  rider: ["demo-rider-1", { option: true }],
-  theme: ["night", { option: true }],
-});
-
-const MATCH_S = 30;
 // Ceilings from the simulator pacing; a passing run finishes each wait as soon as the stage shows.
 const PICKUP_S = legSeconds(MAX_ROAD_METERS, PACING.pickupTargetS) + MARGIN_S;
 const TRIP_S = legSeconds(MAX_TRIP_METERS, PACING.tripTargetS) + MARGIN_S;
 
 // Login, planning and quoting take seconds; clearing a leftover trip and the ride are bounded above.
 test.setTimeout((IDLE_WAIT_S + 60 + MATCH_S + PICKUP_S + PACING.dwellS + TRIP_S + MARGIN_S) * 1000);
-
-const SCREENSHOTS = fileURLToPath(new URL("screenshots/", import.meta.url));
 
 const METERS_PER_MILE = 1609.344;
 

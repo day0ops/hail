@@ -108,6 +108,7 @@ type tripView struct {
 	State         api.TripState `json:"state"`
 	DriverID      string        `json:"driverId"`
 	PaymentStatus string        `json:"paymentStatus"`
+	Guest         bool          `json:"guest"`
 }
 
 type riderView struct {
@@ -433,9 +434,10 @@ func (c cluster) waitIdleDriverNearPickup(t *testing.T) {
 }
 
 // book quotes and books a ride for r, once any earlier ride of theirs has
-// finished, and returns the new trip's id and the id of the trace its
-// requests carry. opts apply to both the quote and the booking request.
-func (c cluster) book(t *testing.T, r rider, opts ...func(*http.Request)) (tripID, traceID string) {
+// finished, and returns the new trip's id, the id of the trace its requests
+// carry and the quoted fare. opts apply to both the quote and the booking
+// request.
+func (c cluster) book(t *testing.T, r rider, opts ...func(*http.Request)) (tripID, traceID string, fareCents int64) {
 	t.Helper()
 	waitIdle(t, r, c.activeRides)
 	c.waitIdleDriverNearPickup(t)
@@ -456,7 +458,7 @@ func (c cluster) book(t *testing.T, r rider, opts ...func(*http.Request)) (tripI
 	tripID = uuid.NewString()
 	doJSON(t, r, http.MethodPost, tripURL+"/rides", api.BookRequest{TripID: tripID, QuoteToken: q.QuoteToken}, nil, opts...)
 	t.Logf("booked trip %s for %s, fare %d cents, trace %s", tripID, r.username, q.FareCents, traceID)
-	return tripID, traceID
+	return tripID, traceID, q.FareCents
 }
 
 // follow polls r's trip until it is Completed, calling onState once per
@@ -572,7 +574,7 @@ func (c cluster) settled(t *testing.T, r rider, final tripView) {
 func TestRideEndToEnd(t *testing.T) {
 	r := demoRider(t, 1)
 	c := connect(t)
-	tripID, traceID := c.book(t, r)
+	tripID, traceID, _ := c.book(t, r)
 
 	final, seen := c.follow(t, r, tripID, rideDeadline, nil)
 	for _, s := range []api.TripState{api.TripDriverAssigned, api.TripDriverArrived, api.TripInProgress} {
@@ -632,7 +634,7 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 		}
 	})
 
-	tripID, _ := c.book(t, r)
+	tripID, _, _ := c.book(t, r)
 	outageRan := false
 	final, _ := c.follow(t, r, tripID, outageFollowBudget, func(tr tripView) {
 		if tr.State != api.TripInProgress {
@@ -760,7 +762,7 @@ func TestForgedRiderHeaderIsOverwritten(t *testing.T) {
 	// The victim must hold no ride of their own, or the absent-key check below is meaningless.
 	waitIdle(t, victim, c.activeRides)
 
-	tripID, _ := c.book(t, attacker, withHeader("x-rider-id", victim.sub), withHeader("x-rider-tier", "beta"))
+	tripID, _, _ := c.book(t, attacker, withHeader("x-rider-id", victim.sub), withHeader("x-rider-tier", "beta"))
 	// Cancel through the public API so the next test finds the rider idle.
 	t.Cleanup(func() {
 		if err := request(&attacker, http.MethodPost, tripURL+"/rides/"+tripID+"/cancel", nil, nil); err != nil {

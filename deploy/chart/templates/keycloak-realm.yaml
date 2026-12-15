@@ -228,7 +228,18 @@ not either, or the Admin API returns 401). */}}
   "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
 }}
 
-{{- $users := concat $simRiders $demoRiders (list $spammer $opsUser $noTierUser $serviceAccountUser) }}
+{{/* Valid rider-audience token with no guest claim; exists only for the e2e guest-rule test. */}}
+{{- $noGuestUser := dict
+  "id" "00000000-0000-0000-0004-000000000002"
+  "username" "test-no-guest"
+  "enabled" true
+  "emailVerified" true
+  "requiredActions" (list)
+  "attributes" (dict "tier" (list "standard"))
+  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+}}
+
+{{- $users := concat $simRiders $demoRiders (list $spammer $opsUser $noTierUser $noGuestUser $serviceAccountUser) }}
 
 {{/* Same declarative-user-profile shape as hack/spike/manifests/keycloak.yaml.
 tier/guest are deliberately NOT declared here: they ride on the profile's

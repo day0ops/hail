@@ -5,9 +5,10 @@ const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
 /**
- * Book-to-complete against a deployed stack. Projects that share a demo rider
- * are chained with dependencies, so with two workers the desktop and phone
- * chains run side by side but one rider never has two runs at once.
+ * Every spec against a deployed stack. Projects that share a demo rider are
+ * chained with dependencies and run their specs one at a time, so with two
+ * workers the desktop and phone chains run side by side but one rider never
+ * has two runs at once.
  */
 export default defineConfig<RideOptions>({
   testDir: ".",
@@ -23,9 +24,9 @@ export default defineConfig<RideOptions>({
     reducedMotion: "no-preference",
   },
   projects: [
-    { name: "desktop-night", use: { ...desktop, rider: "demo-rider-1", theme: "night" } },
-    { name: "desktop-soft", use: { ...desktop, rider: "demo-rider-1", theme: "soft" }, dependencies: ["desktop-night"] },
-    { name: "phone-night", use: { ...phone, rider: "demo-rider-2", theme: "night" } },
-    { name: "phone-soft", use: { ...phone, rider: "demo-rider-2", theme: "soft" }, dependencies: ["phone-night"] },
+    { name: "desktop-night", workers: 1, use: { ...desktop, rider: "demo-rider-1", theme: "night" } },
+    { name: "desktop-soft", workers: 1, use: { ...desktop, rider: "demo-rider-1", theme: "soft" }, dependencies: ["desktop-night"] },
+    { name: "phone-night", workers: 1, use: { ...phone, rider: "demo-rider-2", theme: "night" } },
+    { name: "phone-soft", workers: 1, use: { ...phone, rider: "demo-rider-2", theme: "soft" }, dependencies: ["phone-night"] },
   ],
 });

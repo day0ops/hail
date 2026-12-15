@@ -61,14 +61,15 @@ func keycloakToken(t *testing.T, baseURL, username, password string) string {
 	return body.AccessToken
 }
 
-// tokenClaims is the subset of a JWT's payload this suite asserts on. Tier
-// and Roles only decode correctly if the realm's protocol mappers emit them
+// tokenClaims is the subset of a JWT's payload this suite asserts on. Tier,
+// Guest and Roles only decode correctly if the realm's protocol mappers emit them
 // as top-level claims (spec 9): a nested realm_access.roles claim would
 // leave Roles empty here.
 type tokenClaims struct {
 	Subject string   `json:"sub"`
 	Issuer  string   `json:"iss"`
 	Tier    string   `json:"tier"`
+	Guest   string   `json:"guest"`
 	Roles   []string `json:"roles"`
 	// Audience is a string or an array in a JWT; see audiences.
 	Audience json.RawMessage `json:"aud"`
