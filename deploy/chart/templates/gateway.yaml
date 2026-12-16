@@ -7,6 +7,13 @@ metadata:
     app.kubernetes.io/part-of: hail
 spec:
   kube:
+    podTemplate:
+      extraAnnotations:
+        # ztunnel's inbound capture stalls a few in every 10,000 new plaintext
+        # connections under bursts: the handshake completes but the request
+        # is never served. Browser traffic is outside the mesh anyway, so it
+        # skips ztunnel; the ingress's own calls stay in the mesh.
+        ambient.istio.io/bypass-inbound-capture: "true"
     service:
       type: NodePort
       ports:
@@ -31,19 +38,3 @@ spec:
     - name: http
       port: 80
       protocol: HTTP
----
-# Chart-owned so no zero-trust apply or revert ordering opens a STRICT
-# window that would cut off the ingress's plaintext browser traffic.
-apiVersion: security.istio.io/v1
-kind: PeerAuthentication
-metadata:
-  name: ingress
-  namespace: {{ .Release.Namespace }}
-  labels:
-    app.kubernetes.io/part-of: hail
-spec:
-  selector:
-    matchLabels:
-      gateway.networking.k8s.io/gateway-name: ingress
-  mtls:
-    mode: PERMISSIVE

@@ -27,7 +27,6 @@ const (
 	// guestCap mirrors join's GUEST_CAP default.
 	guestCap      = 100
 	joinAttempts  = 2 * guestCap
-	joinMaxConns  = 50
 	bookingGuests = 20
 	// joinRunTimeout bounds the whole cap run: every attempt passes join's
 	// 5/s rate limit once, so 200 attempts need about 40 s.
@@ -302,9 +301,8 @@ func TestGuests(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), joinRunTimeout)
 		defer cancel()
-		// A burst of 200 new connections through kind's host port mapping
-		// occasionally stalls one, so the attempts share at most 50.
-		client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{MaxConnsPerHost: joinMaxConns, MaxIdleConnsPerHost: joinMaxConns}}
+		// One connection per attempt, kept for its retries after each 429.
+		client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: joinAttempts}}
 		outcomes := make([]joinOutcome, joinAttempts)
 		start := time.Now()
 		var wg sync.WaitGroup
@@ -586,10 +584,6 @@ const (
 	// wrongCodeAttempts is enough wrong codes at once to exceed join's
 	// per-IP wrong-code burst of 50.
 	wrongCodeAttempts = 300
-	// wrongCodeConns kept-alive connections send them back to back, far
-	// faster than the 50/s refill: a burst of new connections through
-	// kind's host port mapping occasionally stalls one.
-	wrongCodeConns = 10
 )
 
 // TestInvalidCodesThrottled sends a burst of wrong join codes: join turns
@@ -606,7 +600,7 @@ func TestInvalidCodesThrottled(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{MaxConnsPerHost: wrongCodeConns, MaxIdleConnsPerHost: wrongCodeConns}}
+	client := &http.Client{Timeout: 30 * time.Second}
 	type answer struct {
 		status     int
 		code       string
@@ -615,14 +609,12 @@ func TestInvalidCodesThrottled(t *testing.T) {
 	}
 	answers := make([]answer, wrongCodeAttempts)
 	var wg sync.WaitGroup
-	for w := range wrongCodeConns {
+	for i := range answers {
 		wg.Go(func() {
-			for i := w; i < len(answers); i += wrongCodeConns {
-				status, header, body, err := postJSON(ctx, client, joinURL+"/", api.JoinRequest{Code: wrong})
-				answers[i] = answer{status: status, code: errorCode(body), err: err}
-				if err == nil {
-					answers[i].retryAfter = header.Get("Retry-After")
-				}
+			status, header, body, err := postJSON(ctx, client, joinURL+"/", api.JoinRequest{Code: wrong})
+			answers[i] = answer{status: status, code: errorCode(body), err: err}
+			if err == nil {
+				answers[i].retryAfter = header.Get("Retry-After")
 			}
 		})
 	}

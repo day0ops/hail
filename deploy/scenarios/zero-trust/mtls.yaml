@@ -1,5 +1,5 @@
-# The ingress keeps PERMISSIVE through the chart-owned PeerAuthentication
-# ingress (gateway.yaml).
+# STRICT never reaches the ingress's plaintext browser traffic: ztunnel does
+# not capture the ingress's inbound (gateway.yaml).
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
