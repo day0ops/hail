@@ -1,0 +1,2 @@
+# Go tests that render the chart are not part of it.
+*.go

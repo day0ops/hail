@@ -57,3 +57,12 @@ tls.crt: {{ $cert.Cert | b64enc }}
 tls.key: {{ $cert.Key | b64enc }}
 {{- end -}}
 {{- end -}}
+
+{{/* The ingress filter that drops client-supplied rider headers on a public
+rule (spec 5.3). JWT rules need none: rider-jwt sets these headers from the
+token, overwriting whatever the client sent. */}}
+{{- define "hail.stripRiderHeaders" -}}
+- type: RequestHeaderModifier
+  requestHeaderModifier:
+    remove: [x-rider-id, x-rider-tier, x-rider-guest]
+{{- end -}}

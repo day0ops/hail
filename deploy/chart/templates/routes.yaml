@@ -13,6 +13,8 @@ spec:
         - path:
             type: PathPrefix
             value: {{ .Values.keycloak.relativePath }}
+      filters:
+        {{- include "hail.stripRiderHeaders" . | nindent 8 }}
       backendRefs:
         - name: keycloak
           namespace: {{ .Values.namespaces.infra }}
@@ -21,6 +23,8 @@ spec:
         - path:
             type: PathPrefix
             value: /tiles
+      filters:
+        {{- include "hail.stripRiderHeaders" . | nindent 8 }}
       backendRefs:
         - name: tiles
           namespace: {{ .Values.namespaces.infra }}
@@ -124,6 +128,7 @@ spec:
             type: PathPrefix
             value: /api/join
       filters:
+        {{- include "hail.stripRiderHeaders" . | nindent 8 }}
         - type: URLRewrite
           urlRewrite:
             path:
@@ -278,6 +283,8 @@ spec:
         - path:
             type: PathPrefix
             value: /
+      filters:
+        {{- include "hail.stripRiderHeaders" . | nindent 8 }}
       backendRefs:
         - name: web
           port: 80
