@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -29,7 +30,6 @@ type filter struct {
 }
 
 type httpRoute struct {
-	Kind     string `json:"kind"`
 	Metadata struct {
 		Name string `json:"name"`
 	} `json:"metadata"`
@@ -61,9 +61,10 @@ func render(t *testing.T) []byte {
 	return out.Bytes()
 }
 
-func routes(t *testing.T, manifests []byte) []httpRoute {
+// ofKind decodes every rendered manifest of kind into a T.
+func ofKind[T any](t *testing.T, manifests []byte, kind string) []T {
 	t.Helper()
-	var out []httpRoute
+	var out []T
 	dec := utilyaml.NewDocumentDecoder(io.NopCloser(bytes.NewReader(manifests)))
 	buf := make([]byte, 1<<20)
 	var doc []byte
@@ -79,15 +80,26 @@ func routes(t *testing.T, manifests []byte) []httpRoute {
 		if err != nil {
 			t.Fatalf("split manifests: %v", err)
 		}
-		var r httpRoute
-		if err := yaml.Unmarshal(doc, &r); err != nil {
+		var meta struct {
+			Kind string `json:"kind"`
+		}
+		if err := yaml.Unmarshal(doc, &meta); err != nil {
 			t.Fatalf("decode manifest: %v", err)
 		}
-		if r.Kind == "HTTPRoute" {
-			out = append(out, r)
+		if meta.Kind == kind {
+			var v T
+			if err := yaml.Unmarshal(doc, &v); err != nil {
+				t.Fatalf("decode %s: %v", kind, err)
+			}
+			out = append(out, v)
 		}
 		doc = doc[:0]
 	}
+}
+
+func routes(t *testing.T, manifests []byte) []httpRoute {
+	t.Helper()
+	return ofKind[httpRoute](t, manifests, "HTTPRoute")
 }
 
 // jwtPolicies are the TrafficPolicies that validate the rider JWT and set
@@ -138,5 +150,89 @@ func TestPublicRulesStripRiderHeaders(t *testing.T) {
 	}
 	if public == 0 {
 		t.Fatal("no public route rules rendered; the check would pass vacuously")
+	}
+}
+
+type authzPolicy struct {
+	Metadata struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Spec struct {
+		Selector struct {
+			MatchLabels map[string]string `json:"matchLabels"`
+		} `json:"selector"`
+		Action string `json:"action"`
+		Rules  []struct {
+			From []struct {
+				Source policySource `json:"source"`
+			} `json:"from"`
+			To []struct {
+				Operation struct {
+					Ports []string `json:"ports"`
+				} `json:"operation"`
+			} `json:"to"`
+		} `json:"rules"`
+	} `json:"spec"`
+}
+
+type policySource struct {
+	Principals    []string `json:"principals,omitempty"`
+	NotPrincipals []string `json:"notPrincipals,omitempty"`
+}
+
+// l4Rule is one rule of a ztunnel-enforced policy: one source, and the
+// ports it applies to (none means every port).
+type l4Rule struct {
+	Source policySource
+	Ports  []string
+}
+
+// TestL4Locks checks the ztunnel policies that stop direct pod-IP calls:
+// only the waypoint reaches history-service's admin port, and only ops-api
+// and Prometheus reach the rogue.
+func TestL4Locks(t *testing.T) {
+	const prometheus = "cluster.local/ns/observability/sa/prometheus-server"
+	cases := []struct {
+		name, namespace, app, action string
+		rules                        []l4Rule
+	}{
+		{
+			name: "history-service-l4-admin", namespace: "rideshare", app: "history-service", action: "DENY",
+			rules: []l4Rule{{Source: policySource{NotPrincipals: []string{"cluster.local/ns/rideshare/sa/waypoint"}}, Ports: []string{"9090"}}},
+		},
+		{
+			name: "rogue-l4", namespace: "rogue", app: "rogue", action: "ALLOW",
+			rules: []l4Rule{
+				{Source: policySource{Principals: []string{"cluster.local/ns/rideshare/sa/ops-api"}}, Ports: []string{"8080"}},
+				{Source: policySource{Principals: []string{prometheus}}, Ports: []string{"9102"}},
+			},
+		},
+	}
+	policies := ofKind[authzPolicy](t, render(t), "AuthorizationPolicy")
+	for _, c := range cases {
+		i := slices.IndexFunc(policies, func(p authzPolicy) bool { return p.Metadata.Name == c.name })
+		if i < 0 {
+			t.Errorf("no AuthorizationPolicy %s rendered", c.name)
+			continue
+		}
+		p := policies[i]
+		if p.Metadata.Namespace != c.namespace || p.Spec.Selector.MatchLabels["app"] != c.app || p.Spec.Action != c.action {
+			t.Errorf("%s: namespace %q, app %q, action %q; want %q, %q, %q", c.name,
+				p.Metadata.Namespace, p.Spec.Selector.MatchLabels["app"], p.Spec.Action, c.namespace, c.app, c.action)
+		}
+		var got []l4Rule
+		for _, r := range p.Spec.Rules {
+			var ports []string
+			for _, to := range r.To {
+				ports = append(ports, to.Operation.Ports...)
+			}
+			for _, from := range r.From {
+				got = append(got, l4Rule{Source: from.Source, Ports: ports})
+			}
+		}
+		if !reflect.DeepEqual(got, c.rules) {
+			t.Errorf("%s rules:\n got %+v\nwant %+v", c.name, got, c.rules)
+		}
 	}
 }
