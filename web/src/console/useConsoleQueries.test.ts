@@ -35,7 +35,7 @@ describe("useConsoleQueries", () => {
 
     expect(result.current.scenarios.data).toEqual(BODIES["/api/ops/scenarios"]);
     expect(result.current.evidence.data).toEqual(BODIES["/api/ops/evidence"]);
-    expect(result.current.preflight.data).toEqual(BODIES["/api/ops/preflight"]);
+    expect(result.current.preflight.data).toEqual({ ...(BODIES["/api/ops/preflight"] as object), sentAt: expect.any(Number), answeredAt: expect.any(Number) });
     expect(result.current.joinCode.data).toEqual(BODIES["/api/join/code"]);
     for (const [, init] of fetchMock.mock.calls) expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer tok");
     unmount();
@@ -60,6 +60,40 @@ describe("useConsoleQueries", () => {
     await act(() => vi.advanceTimersByTimeAsync(10));
 
     expect(result.current.preflight.isError).toBe(true);
+    unmount();
+  });
+
+  it("times the preflight request on the browser's clock", async () => {
+    vi.setSystemTime(1_000);
+    fetchMock.mockImplementation((input) => {
+      if (String(input) === "/api/ops/preflight") vi.setSystemTime(Date.now() + 2_000);
+      return Promise.resolve(json(BODIES[String(input)]));
+    });
+    const { result, unmount } = renderHook(() => useConsoleQueries(), { wrapper: queryWrapper() });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+
+    const { sentAt, answeredAt } = result.current.preflight.data!;
+    expect(answeredAt - sentAt).toBeGreaterThanOrEqual(2_000);
+    expect(sentAt).toBeLessThan(1_100);
+    unmount();
+  });
+
+  it("fails a join code request that never answers", async () => {
+    const timeout = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    fetchMock.mockImplementation(
+      (input, init) =>
+        new Promise((resolve, reject) => {
+          if (String(input) !== "/api/join/code") resolve(json(BODIES[String(input)]));
+          else init?.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")));
+        }),
+    );
+    const { result, unmount } = renderHook(() => useConsoleQueries(), { wrapper: queryWrapper() });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    timeout.abort();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+
+    expect(result.current.joinCode.isError).toBe(true);
     unmount();
   });
 

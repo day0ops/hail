@@ -56,10 +56,12 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
-// Report is the GET /preflight body. OK is true when every check is.
+// Report is the GET /preflight body. OK is true when every check is. At is
+// when the checks finished; the console compares it with the browser's clock.
 type Report struct {
-	OK     bool    `json:"ok"`
-	Checks []Check `json:"checks"`
+	OK     bool      `json:"ok"`
+	Checks []Check   `json:"checks"`
+	At     time.Time `json:"at"`
 }
 
 // NATS checks the NATS client connection.
@@ -133,6 +135,7 @@ func (c *Checker) Run(ctx context.Context) Report {
 		})
 	}
 	wg.Wait()
+	r.At = c.now().UTC()
 	for _, ch := range r.Checks {
 		r.OK = r.OK && ch.OK
 	}

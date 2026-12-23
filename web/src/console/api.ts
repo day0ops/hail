@@ -131,6 +131,8 @@ export interface PreflightCheck {
 export interface PreflightReport {
   ok: boolean;
   checks: PreflightCheck[];
+  /** The server's clock when the checks finished, RFC 3339. */
+  at: string;
 }
 
 /** reset.Step. */

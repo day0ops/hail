@@ -1,13 +1,19 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useBrowserPreflight } from "./useBrowserPreflight";
 import { useConsoleQueries } from "./useConsoleQueries";
 
+/** How many checks useBrowserPreflight returns once all have finished. */
+const BROWSER_CHECKS = 2;
+
 /**
- * "Preflight ok" only while the latest poll says every check passes; a danger
- * pill naming how many failed, which opens a popover listing each failing
- * check's name and detail; and a neutral pill while there is no current result.
+ * "Preflight ok" only while the latest server poll and the browser's own checks
+ * all pass; a danger pill naming how many failed, which opens a popover listing
+ * each failing check's name and detail; and a neutral pill while there is no
+ * current result.
  */
 export function PreflightPill() {
   const { preflight } = useConsoleQueries();
+  const browser = useBrowserPreflight();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const popoverId = useId();
@@ -29,7 +35,7 @@ export function PreflightPill() {
   }, [open]);
 
   // A failed poll keeps the previous report, which no longer says anything about now.
-  if (!preflight.isSuccess) {
+  if (!preflight.isSuccess || browser.length < BROWSER_CHECKS) {
     return (
       <span className="console__pill">
         <i className="console__dot console__dot--unknown" aria-hidden="true" />
@@ -37,7 +43,8 @@ export function PreflightPill() {
       </span>
     );
   }
-  if (preflight.data.ok) {
+  const failing = [...preflight.data.checks, ...browser].filter((check) => !check.ok);
+  if (failing.length === 0) {
     return (
       <span className="console__pill">
         <i className="console__dot" aria-hidden="true" />
@@ -45,8 +52,6 @@ export function PreflightPill() {
       </span>
     );
   }
-
-  const failing = preflight.data.checks.filter((check) => !check.ok);
 
   return (
     <div className="console__menu-wrap" ref={wrapRef}>

@@ -72,7 +72,10 @@ func (s stubResetter) EndSession(ctx context.Context) (reset.EndSessionResult, e
 type stubPreflight struct{}
 
 func (stubPreflight) Run(context.Context) preflight.Report {
-	return preflight.Report{Checks: []preflight.Check{{Name: "public-url", Detail: "must be https"}}}
+	return preflight.Report{
+		Checks: []preflight.Check{{Name: "public-url", Detail: "must be https"}},
+		At:     time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC),
+	}
 }
 
 func serve(t *testing.T, e api.Engine, method, path string, header http.Header) *httptest.ResponseRecorder {
@@ -195,7 +198,7 @@ func TestResetEndSessionAndPreflight(t *testing.T) {
 		t.Fatalf("end-session: %d %s", rec.Code, rec.Body)
 	}
 	rec = serve(t, stubEngine{}, http.MethodGet, "/preflight", nil)
-	if rec.Code != http.StatusOK || rec.Body.String() != `{"ok":false,"checks":[{"name":"public-url","ok":false,"detail":"must be https"}]}` {
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"ok":false,"checks":[{"name":"public-url","ok":false,"detail":"must be https"}],"at":"2026-12-16T10:00:00Z"}` {
 		t.Fatalf("preflight: %d %s", rec.Code, rec.Body)
 	}
 	for _, c := range []struct{ method, path string }{

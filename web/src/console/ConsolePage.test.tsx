@@ -27,7 +27,7 @@ const evidence: EvidenceView = {
   },
 };
 
-const preflight: PreflightReport = { ok: true, checks: [] };
+const preflight: PreflightReport = { ok: true, checks: [], at: "2026-12-24T10:00:00Z" };
 const joinCode: JoinCode = { code: "J9SGRJ", joinUrl: "https://hail.example.com/join?code=J9SGRJ", guests: 1, cap: 100 };
 
 function mockOpsFetch() {
@@ -37,6 +37,7 @@ function mockOpsFetch() {
     if (path === "/api/ops/evidence") return Promise.resolve(json(evidence));
     if (path === "/api/ops/preflight") return Promise.resolve(json(preflight));
     if (path === "/api/join/code") return Promise.resolve(json(joinCode));
+    if (path === "https://hail.example.com") return Promise.resolve(new Response(null));
     throw new Error(`unexpected fetch: ${path}`);
   });
 }

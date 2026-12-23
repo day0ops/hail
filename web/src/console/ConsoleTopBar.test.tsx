@@ -28,8 +28,10 @@ const evidence = (eventsPerSecond: number): EvidenceView => ({
   },
 });
 
-const preflightOk: PreflightReport = { ok: true, checks: [] };
-const preflightFailing: PreflightReport = {
+type ServerReport = Omit<PreflightReport, "at">;
+
+const preflightOk: ServerReport = { ok: true, checks: [] };
+const preflightFailing: ServerReport = {
   ok: false,
   checks: [
     { name: "waypoint", ok: false, detail: "ztunnel not ready" },
@@ -39,9 +41,16 @@ const preflightFailing: PreflightReport = {
 
 const joinCode: JoinCode = { code: "J9SGRJ", joinUrl: "https://hail.example.com/join?code=J9SGRJ", guests: 1, cap: 100 };
 
+const ORIGIN = "https://hail.example.com";
+const reachable = () => Promise.resolve(new Response(null));
+let origin: () => Promise<Response> = reachable;
+
+/** The server's report, stamped with a clock that agrees with the browser's. */
+const report = (body: ServerReport, skewMs = 0) => Promise.resolve(json({ ...body, at: new Date(Date.now() + skewMs).toISOString() }));
+
 /** Answers every console endpoint; a function stands in for an endpoint's whole response. */
 function mockOpsFetch(
-  preflight: PreflightReport | (() => Promise<Response>),
+  preflight: ServerReport | (() => Promise<Response>),
   join: JoinCode | (() => Promise<Response>) = joinCode,
   measured: number | (() => Promise<Response>) = 9.4,
 ) {
@@ -49,8 +58,9 @@ function mockOpsFetch(
     const path = String(input);
     if (path === "/api/ops/scenarios") return Promise.resolve(json([]));
     if (path === "/api/ops/evidence") return typeof measured === "function" ? measured() : Promise.resolve(json(evidence(measured)));
-    if (path === "/api/ops/preflight") return typeof preflight === "function" ? preflight() : Promise.resolve(json(preflight));
+    if (path === "/api/ops/preflight") return typeof preflight === "function" ? preflight() : report(preflight);
     if (path === "/api/join/code") return typeof join === "function" ? join() : Promise.resolve(json(join));
+    if (path === ORIGIN) return origin();
     throw new Error(`unexpected fetch: ${path}`);
   });
 }
@@ -66,6 +76,7 @@ function renderTopBar() {
 const serverError = () => Promise.resolve(json({ error: { code: "internal", message: "x" } }, 500));
 
 beforeEach(() => {
+  origin = reachable;
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
   logout.mockClear();
@@ -148,7 +159,7 @@ describe("ConsoleTopBar", () => {
 
   it("stops saying Preflight ok once a later poll fails, and recovers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    let answer: () => Promise<Response> = () => Promise.resolve(json(preflightOk));
+    let answer: () => Promise<Response> = () => report(preflightOk);
     mockOpsFetch(() => answer());
     renderTopBar();
     await act(() => vi.waitFor(() => expect(screen.getByText("Preflight ok")).toBeInTheDocument()));
@@ -158,7 +169,7 @@ describe("ConsoleTopBar", () => {
     await act(() => vi.waitFor(() => expect(screen.getByText("Preflight unavailable")).toBeInTheDocument()));
     expect(screen.queryByText("Preflight ok")).not.toBeInTheDocument();
 
-    answer = () => Promise.resolve(json(preflightOk));
+    answer = () => report(preflightOk);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     await act(() => vi.waitFor(() => expect(screen.getByText("Preflight ok")).toBeInTheDocument()));
   });
@@ -178,6 +189,38 @@ describe("ConsoleTopBar", () => {
     expect(pill).toHaveAttribute("aria-controls", popover.id);
     expect(within(popover).getByText("waypoint")).toBeInTheDocument();
     expect(within(popover).getByText("ztunnel not ready")).toBeInTheDocument();
+  });
+
+  it("counts and lists browser failures with the server's", async () => {
+    origin = () => Promise.reject(new TypeError("Failed to fetch"));
+    mockOpsFetch(() => report(preflightFailing, 60_000));
+    renderTopBar();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Preflight: 3 failing" }));
+
+    expect(screen.getByText("waypoint")).toBeInTheDocument();
+    expect(screen.getByText("browser-clock")).toBeInTheDocument();
+    expect(screen.getByText("Browser clock is 60 s behind the server")).toBeInTheDocument();
+    expect(screen.getByText("browser-public-url")).toBeInTheDocument();
+    expect(screen.getByText(`Can't reach ${ORIGIN} from this browser`)).toBeInTheDocument();
+  });
+
+  it("does not say Preflight ok when only a browser check fails", async () => {
+    origin = () => Promise.reject(new TypeError("Failed to fetch"));
+    mockOpsFetch(preflightOk);
+    renderTopBar();
+
+    expect(await screen.findByRole("button", { name: "Preflight: 1 failing" })).toBeInTheDocument();
+    expect(screen.queryByText("Preflight ok")).not.toBeInTheDocument();
+  });
+
+  it("keeps checking while a browser check has not finished", async () => {
+    origin = () => new Promise(() => {});
+    mockOpsFetch(preflightFailing);
+    renderTopBar();
+
+    await waitFor(() => expect(fetchMock.mock.calls.map(([p]) => String(p))).toContain(ORIGIN));
+    expect(screen.getByText("Checking preflight")).toBeInTheDocument();
   });
 
   it("opens the join overlay from Join the ride, Escape closes it and returns focus", async () => {

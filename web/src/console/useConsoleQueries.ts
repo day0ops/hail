@@ -6,11 +6,20 @@ import { getEvidence, getPreflight, listScenarios, type EvidenceView, type Prefl
 /** ops-api answers within its 3 s check timeout; past this the poll counts as failed. */
 const PREFLIGHT_TIMEOUT_MS = 10_000;
 
+/** A hung join code request fails here, so the browser preflight check can report it. */
+const JOIN_CODE_TIMEOUT_MS = 10_000;
+
+/** A preflight report with the browser's clock, in epoch ms, around the request that returned it. */
+export interface TimedPreflightReport extends PreflightReport {
+  sentAt: number;
+  answeredAt: number;
+}
+
 /** The console's polled read state: scenarios, evidence, preflight and the join code. */
 export interface ConsoleQueries {
   scenarios: UseQueryResult<ScenarioView[]>;
   evidence: UseQueryResult<EvidenceView>;
-  preflight: UseQueryResult<PreflightReport>;
+  preflight: UseQueryResult<TimedPreflightReport>;
   joinCode: UseQueryResult<JoinCode>;
 }
 
@@ -32,14 +41,18 @@ export function useConsoleQueries(): ConsoleQueries {
 
   const preflight = useQuery({
     queryKey: ["ops", "preflight"],
-    queryFn: () => getPreflight(api, AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS)),
+    queryFn: async (): Promise<TimedPreflightReport> => {
+      const sentAt = Date.now();
+      const report = await getPreflight(api, AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS));
+      return { ...report, sentAt, answeredAt: Date.now() };
+    },
     // A failure is often brief, such as services restarting after a reset, and should not stand for long.
     refetchInterval: ({ state }) => (state.data?.ok === false ? 5_000 : 30_000),
   });
 
   const joinCode = useQuery({
     queryKey: ["join", "code"],
-    queryFn: ({ signal }) => fetchJoinCode(api, signal),
+    queryFn: ({ signal }) => fetchJoinCode(api, AbortSignal.any([signal, AbortSignal.timeout(JOIN_CODE_TIMEOUT_MS)])),
     refetchInterval: 5_000,
   });
 

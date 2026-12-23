@@ -2,10 +2,13 @@ package preflight_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,6 +163,34 @@ func TestPreflightDetails(t *testing.T) {
 	}
 	if got["trips-flowing"] != "no trip event since ops-api started or the last reset" {
 		t.Errorf("trips-flowing detail = %q", got["trips-flowing"])
+	}
+}
+
+// slowNATS moves the clock forward while its check runs.
+type slowNATS struct{ clock *atomic.Pointer[time.Time] }
+
+func (s slowNATS) Check(context.Context) error {
+	later := s.clock.Load().Add(2500 * time.Millisecond)
+	s.clock.Store(&later)
+	return nil
+}
+
+// TestReportAt checks that at is read once the checks have finished, and keeps
+// sub-second precision on the wire.
+func TestReportAt(t *testing.T) {
+	var clock atomic.Pointer[time.Time]
+	clock.Store(&now)
+	c := healthy(t)
+	c.NATS = slowNATS{clock: &clock}
+	// The trips check reads the clock concurrently, hence the atomic.
+	c.Now = func() time.Time { return *clock.Load() }
+
+	body, err := json.Marshal(c.Run(context.Background()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"at":"2026-12-16T10:00:02.5Z"`; !strings.Contains(string(body), want) {
+		t.Errorf("report %s: want %s", body, want)
 	}
 }
 
