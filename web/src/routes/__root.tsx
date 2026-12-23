@@ -20,13 +20,14 @@ function isOidcOnlyPath(pathname: string): boolean {
 }
 
 function RootLayout() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  // The router serves /ops/ as /ops but keeps the slash, which every path check below would miss.
+  const pathname = useRouterState({ select: (s) => s.location.pathname.replace(/\/+$/, "") });
   return (
     <ThemeProvider>
       <AuthProvider>
         <AuthSurface oidcOnly={isOidcOnlyPath(pathname)}>
           <QueryClientProvider client={queryClient}>
-            <Shell bare={pathname === "/join"} />
+            <Shell pathname={pathname} />
           </QueryClientProvider>
         </AuthSurface>
       </AuthProvider>
@@ -34,10 +35,12 @@ function RootLayout() {
   );
 }
 
-function Shell({ bare }: { bare: boolean }) {
-  const { status } = useAuth();
-  // /join and the ended screen carry the brand in their own card, and nav links would only lead back to them.
-  const nav = !bare && status !== "ended";
+function Shell({ pathname }: { pathname: string }) {
+  const { status, user } = useAuth();
+  // The console brings its own header, but a user without the ops role sees only a message there and needs this one.
+  const ownHeader = pathname === "/ops" && (!user || user.roles.includes("ops"));
+  // /join carries the brand in its own chrome, and the ended screen's nav links would only lead back to it.
+  const nav = !ownHeader && pathname !== "/join" && status !== "ended";
   return (
     <div className="app">
       {nav && <TopNav />}

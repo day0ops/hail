@@ -25,8 +25,9 @@ async function renderNav(path = "/ride") {
   const ride = createRoute({ getParentRoute: () => root, path: "/ride" });
   const trips = createRoute({ getParentRoute: () => root, path: "/trips" });
   const trip = createRoute({ getParentRoute: () => root, path: "/trips/$tripId" });
+  const ops = createRoute({ getParentRoute: () => root, path: "/ops" });
   const router = createRouter({
-    routeTree: root.addChildren([ride, trips, trip]),
+    routeTree: root.addChildren([ride, trips, trip, ops]),
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   render(
@@ -77,6 +78,7 @@ describe("TopNav", () => {
     await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
     expect(screen.getByText("demo-rider-1")).toBeInTheDocument();
     expect(screen.getByText("beta")).toBeInTheDocument();
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Log out"]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Log out" }));
 
     expect(logout).toHaveBeenCalledOnce();
@@ -111,5 +113,18 @@ describe("TopNav", () => {
     await renderNav();
 
     expect(screen.queryByRole("button", { name: "Account menu" })).not.toBeInTheDocument();
+  });
+
+  it("shows Console for a user with the ops role", async () => {
+    user = { id: "u1", name: "demo-ops", tier: "standard", roles: ["ops"] };
+    await renderNav();
+
+    expect(screen.getByRole("link", { name: "Console" })).toHaveAttribute("href", "/ops");
+  });
+
+  it("hides Console for a user without the ops role", async () => {
+    await renderNav();
+
+    expect(screen.queryByRole("link", { name: "Console" })).not.toBeInTheDocument();
   });
 });

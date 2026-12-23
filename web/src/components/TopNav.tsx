@@ -1,14 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { useTheme } from "../theme/ThemeProvider";
+import { AvatarMenu } from "./AvatarMenu";
 import { BrandMark } from "./BrandMark";
-
-function initials(name: string): string {
-  const parts = name.split(/[^a-z0-9]+/i).filter(Boolean);
-  const letters = parts.length > 1 ? parts[0]!.charAt(0) + parts[1]!.charAt(0) : name.slice(0, 2);
-  return letters.toUpperCase();
-}
 
 function ThemeIcon({ theme }: { theme: "night" | "soft" }) {
   return theme === "night" ? (
@@ -23,58 +17,9 @@ function ThemeIcon({ theme }: { theme: "night" | "soft" }) {
   );
 }
 
-function AvatarMenu() {
-  const { user, mode, logout } = useAuth();
-  const guest = mode === "guest";
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (e: PointerEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  if (!user) return null;
-
-  return (
-    <div className="nav__menu-wrap" ref={wrapRef}>
-      <button
-        className="avatar-btn"
-        aria-label="Account menu"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        {guest ? "G" : initials(user.name)}
-      </button>
-      {open && (
-        <div className="menu" role="menu">
-          <div className="menu__who">
-            <span className="menu__name">{user.name}</span>
-            <span className="tier">{user.tier}</span>
-          </div>
-          <button className="menu__item" role="menuitem" onClick={() => void logout()}>
-            {guest ? "Leave" : "Log out"}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** App header: brand, primary links, the theme toggle and the account menu. */
 export function TopNav() {
+  const { user } = useAuth();
   const { theme, setTheme } = useTheme();
   const next = theme === "night" ? "soft" : "night";
 
@@ -91,6 +36,11 @@ export function TopNav() {
         <Link to="/trips" className="nav__link" activeProps={{ "aria-current": "page" }}>
           Trips
         </Link>
+        {user?.roles.includes("ops") && (
+          <Link to="/ops" className="nav__link" activeProps={{ "aria-current": "page" }}>
+            Console
+          </Link>
+        )}
       </nav>
       <div className="nav__spacer" />
       <button

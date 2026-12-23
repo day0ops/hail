@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as JoinRouteImport } from './routes/join'
 import { Route as RideRouteImport } from './routes/ride'
+import { Route as OpsIndexRouteImport } from './routes/ops.index'
 import { Route as OpsJoinRouteImport } from './routes/ops.join'
 import { Route as TripsIndexRouteImport } from './routes/trips.index'
 import { Route as TripsTripIdRouteImport } from './routes/trips.$tripId'
@@ -35,6 +36,11 @@ const JoinRoute = JoinRouteImport.update({
 const RideRoute = RideRouteImport.update({
   id: '/ride',
   path: '/ride',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OpsIndexRoute = OpsIndexRouteImport.update({
+  id: '/ops/',
+  path: '/ops/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OpsJoinRoute = OpsJoinRouteImport.update({
@@ -60,6 +66,7 @@ export interface FileRoutesByFullPath {
   '/ride': typeof RideRoute
   '/ops/join': typeof OpsJoinRoute
   '/trips/$tripId': typeof TripsTripIdRoute
+  '/ops/': typeof OpsIndexRoute
   '/trips/': typeof TripsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -69,6 +76,7 @@ export interface FileRoutesByTo {
   '/ride': typeof RideRoute
   '/ops/join': typeof OpsJoinRoute
   '/trips/$tripId': typeof TripsTripIdRoute
+  '/ops': typeof OpsIndexRoute
   '/trips': typeof TripsIndexRoute
 }
 export interface FileRoutesById {
@@ -79,6 +87,7 @@ export interface FileRoutesById {
   '/ride': typeof RideRoute
   '/ops/join': typeof OpsJoinRoute
   '/trips/$tripId': typeof TripsTripIdRoute
+  '/ops/': typeof OpsIndexRoute
   '/trips/': typeof TripsIndexRoute
 }
 export interface FileRouteTypes {
@@ -90,6 +99,7 @@ export interface FileRouteTypes {
     | '/ride'
     | '/ops/join'
     | '/trips/$tripId'
+    | '/ops/'
     | '/trips/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -99,6 +109,7 @@ export interface FileRouteTypes {
     | '/ride'
     | '/ops/join'
     | '/trips/$tripId'
+    | '/ops'
     | '/trips'
   id:
     | '__root__'
@@ -108,6 +119,7 @@ export interface FileRouteTypes {
     | '/ride'
     | '/ops/join'
     | '/trips/$tripId'
+    | '/ops/'
     | '/trips/'
   fileRoutesById: FileRoutesById
 }
@@ -118,6 +130,7 @@ export interface RootRouteChildren {
   RideRoute: typeof RideRoute
   OpsJoinRoute: typeof OpsJoinRoute
   TripsTripIdRoute: typeof TripsTripIdRoute
+  OpsIndexRoute: typeof OpsIndexRoute
   TripsIndexRoute: typeof TripsIndexRoute
 }
 
@@ -151,6 +164,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RideRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/ops/': {
+      id: '/ops/'
+      path: '/ops'
+      fullPath: '/ops/'
+      preLoaderRoute: typeof OpsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/ops/join': {
       id: '/ops/join'
       path: '/ops/join'
@@ -182,6 +202,7 @@ const rootRouteChildren: RootRouteChildren = {
   RideRoute: RideRoute,
   OpsJoinRoute: OpsJoinRoute,
   TripsTripIdRoute: TripsTripIdRoute,
+  OpsIndexRoute: OpsIndexRoute,
   TripsIndexRoute: TripsIndexRoute,
 }
 export const routeTree = rootRouteImport

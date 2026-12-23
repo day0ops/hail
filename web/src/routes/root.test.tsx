@@ -69,7 +69,39 @@ beforeEach(() => {
   fetchMock.mockReset();
 });
 
+/** Renders the app's real route tree at path, signed in with roles. */
+function renderAt(path: string, roles: string[]) {
+  stored = { ...OPS_USER, profile: { ...OPS_USER.profile, roles } };
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [path] }), parseSearch, stringifySearch });
+  render(<RouterProvider router={router} />);
+}
+
 describe("root layout", () => {
+  it.each(["/ops", "/ops/"])("shows only the console's own header on %s", async (path) => {
+    renderAt(path, ["ops"]);
+
+    expect(await screen.findByRole("button", { name: "Join the ride" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getAllByRole("banner")).toHaveLength(1);
+    expect(screen.queryByRole("navigation", { name: "Primary" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the app header on /ops for a rider, who gets no console", async () => {
+    renderAt("/ops", ["rider"]);
+
+    expect(await screen.findByText("Presenter access only", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the app header on /ops/join", async () => {
+    renderAt("/ops/join", ["ops"]);
+
+    expect(await screen.findByRole("heading", { name: "Audience join" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
+  });
+
   it("completes a regular sign-in on /callback while a guest is stored, and keeps the guest", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     guestSession.save(guestTokens, "J9SGRJ");

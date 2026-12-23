@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useApi } from "../api/ApiScope";
 import { fetchJoinCode, rotateJoinCode } from "../api/join";
 import { useAuth } from "../auth/AuthProvider";
+import { JoinCodeError } from "./JoinCodeError";
 import { JoinQrPanel } from "./JoinQrPanel";
+import { PresenterOnly } from "./PresenterOnly";
 
 const JOIN_CODE_KEY = ["join", "code"] as const;
 /** Guest count refresh while the page is visible; TanStack pauses it in a hidden tab. */
@@ -12,10 +13,11 @@ const REFRESH_MS = 5_000;
 /** The presenter page behind /ops/join: the audience join QR and code, for users with the ops role. */
 export function OpsJoinPage() {
   const { user } = useAuth();
+  if (!user?.roles.includes("ops")) return <PresenterOnly />;
   return (
     <div className="ops">
       <div className="ops__inner">
-        {user?.roles.includes("ops") ? <JoinCodeSection /> : <PresenterOnly />}
+        <JoinCodeSection />
       </div>
     </div>
   );
@@ -47,15 +49,7 @@ function JoinCodeSection() {
       {query.data ? (
         <JoinQrPanel {...query.data} onRotate={rotate} />
       ) : query.isError ? (
-        <div className="ops__state" role="alert">
-          <h2 className="ops__state-title">We couldn't load the join code</h2>
-          <p className="subtle">Check that the join service is running, then try again.</p>
-          <div className="actions">
-            <button className="btn btn--primary" onClick={() => void query.refetch()} disabled={query.isFetching}>
-              Try again
-            </button>
-          </div>
-        </div>
+        <JoinCodeError onRetry={() => void query.refetch()} retrying={query.isFetching} />
       ) : (
         <div className="join-qr join-qr--skeleton" role="status" aria-label="Loading the join code">
           <div className="join-qr__code-box">
@@ -69,19 +63,5 @@ function JoinCodeSection() {
         </div>
       )}
     </>
-  );
-}
-
-function PresenterOnly() {
-  return (
-    <div className="ops__state">
-      <h1 className="ops__state-title">Presenter access only</h1>
-      <p className="subtle">Sign in with a presenter account to show the audience join code.</p>
-      <div className="actions">
-        <Link className="btn btn--primary" to="/ride">
-          Go to Ride
-        </Link>
-      </div>
-    </div>
   );
 }
