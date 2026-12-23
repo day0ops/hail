@@ -7,6 +7,7 @@ import type { ApiFetch } from "../api/client";
 import type { GuestTokens, JoinCode } from "../api/join";
 import { OpsJoinPage } from "../ops/OpsJoinPage";
 import { renderRoutes } from "../test/router";
+import type { TripState } from "../ride/types";
 import { json } from "../trips/fixtures";
 import { AuthProvider, AuthSurface, useAuth } from "./AuthProvider";
 import * as guestSession from "./guestSession";
@@ -61,6 +62,7 @@ function tokens(n: number): GuestTokens {
   };
 }
 
+const requests = () => fetchMock.mock.calls.map(([p]) => String(p));
 const bearer = (call: Parameters<typeof fetch> | undefined) => new Headers(call?.[1]?.headers).get("Authorization");
 
 function Who() {
@@ -253,6 +255,158 @@ describe("AuthProvider guest mode", () => {
 
   it("sends a guest without a Keycloak session back to /join on Leave", async () => {
     guestSession.save(tokens(1), "J9SGRJ");
+    renderApp("/ride", <Who />);
+    expect(await screen.findByText("guest:Guest 7F3A")).toBeInTheDocument();
+
+    await act(() => probe.logout!());
+
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+    expect(manager.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it("frees the guest slot on Leave", async () => {
+    guestSession.save(tokens(1), "J9SGRJ");
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    renderApp("/ride", <Who />);
+    expect(await screen.findByText("guest:Guest 7F3A")).toBeInTheDocument();
+
+    await act(() => probe.logout!());
+
+    await vi.waitFor(() => {
+      const calls = fetchMock.mock.calls.filter(([p]) => String(p) === "/api/join/me");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]![1]).toMatchObject({ method: "DELETE" });
+      expect(bearer(calls[0])).toBe("Bearer tok-1");
+    });
+    expect(guestSession.load()).toBeNull();
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+  });
+
+  /** Renders a guest whose current ride is in state, answering its cancel with `cancel`. */
+  async function renderGuestWithRide(state: TripState | null, cancel = () => Promise.resolve(json({ id: "t1", state: "Cancelled" }))) {
+    guestSession.save(tokens(1), "J9SGRJ");
+    fetchMock.mockImplementation((input) => {
+      const path = String(input);
+      if (path === "/api/query/me/trip") return Promise.resolve(json({ trip: state && { id: "t1", state } }));
+      return path.endsWith("/cancel") ? cancel() : Promise.resolve(new Response(null, { status: 204 }));
+    });
+    renderApp("/ride", <Who />);
+    expect(await screen.findByText("guest:Guest 7F3A")).toBeInTheDocument();
+  }
+
+  it.each<TripState>(["Requested", "DriverAssigned", "DriverArrived"])("cancels a ride in %s before it frees the guest slot on Leave", async (state) => {
+    await renderGuestWithRide(state);
+
+    await act(() => probe.logout!());
+
+    expect(requests()).toEqual(["/api/query/me/trip", "/api/trips/rides/t1/cancel", "/api/join/me"]);
+    const cancel = fetchMock.mock.calls[1]!;
+    expect(cancel[1]).toMatchObject({ method: "POST", keepalive: true });
+    expect(bearer(cancel)).toBe("Bearer tok-1");
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+  });
+
+  it.each<TripState | null>(["InProgress", "Completed", null])("has nothing to cancel on Leave when the ride is %s", async (state) => {
+    await renderGuestWithRide(state);
+
+    await act(() => probe.logout!());
+
+    expect(requests()).toEqual(["/api/query/me/trip", "/api/join/me"]);
+  });
+
+  it("leaves when the ride cannot be cancelled", async () => {
+    await renderGuestWithRide("Requested", () => Promise.resolve(new Response(null, { status: 503 })));
+
+    await act(() => probe.logout!());
+
+    expect(requests().at(-1)).toBe("/api/join/me");
+    expect(guestSession.load()).toBeNull();
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+    expect(console.warn).toHaveBeenCalled();
+  });
+
+  it("leaves within a second when the cancel never answers", async () => {
+    await renderGuestWithRide("Requested", () => new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const leaving = probe.logout!();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await act(() => leaving);
+
+    expect(requests().at(-1)).toBe("/api/join/me");
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+  });
+
+  /** Renders a guest whose access token has expired, answering the token refresh with `refresh`. */
+  async function renderExpiredGuest(refresh: () => Promise<Response>) {
+    guestSession.save(tokens(1), "J9SGRJ");
+    fetchMock.mockImplementation((input) =>
+      String(input) === "/api/join/refresh" ? refresh() : Promise.resolve(new Response(null, { status: 204 })),
+    );
+    renderApp("/ride", <Who />);
+    expect(await screen.findByText("guest:Guest 7F3A")).toBeInTheDocument();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(Date.now() + 300_000);
+  }
+  it("refreshes an expired token before it frees the guest slot on Leave", async () => {
+    await renderExpiredGuest(() => Promise.resolve(json(tokens(2))));
+
+    await act(() => probe.logout!());
+
+    expect(requests()).toEqual(["/api/join/refresh", "/api/query/me/trip", "/api/join/me"]);
+    const del = fetchMock.mock.calls[2]!;
+    // keepalive lets the request outlive the page that Leave navigates away from.
+    expect(del[1]).toMatchObject({ method: "DELETE", keepalive: true });
+    expect(bearer(del)).toBe("Bearer tok-2");
+    expect(guestSession.load()).toBeNull();
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+  });
+
+  it("leaves anyway when the token refresh fails", async () => {
+    await renderExpiredGuest(() => Promise.resolve(new Response(null, { status: 503 })));
+
+    await act(() => probe.logout!());
+
+    expect(requests()).toEqual(["/api/join/refresh"]);
+    expect(guestSession.load()).toBeNull();
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+    expect(console.warn).toHaveBeenCalled();
+  });
+
+  it("leaves after a short wait when the token refresh never answers", async () => {
+    let answer!: () => void;
+    await renderExpiredGuest(() => new Promise((r) => (answer = () => r(json(tokens(2))))));
+
+    const leaving = probe.logout!();
+    await act(() => vi.advanceTimersByTimeAsync(2_900));
+    expect(navigateTo).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await act(() => leaving);
+
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+    // A late answer must not bring the session back.
+    answer();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(guestSession.load()).toBeNull();
+  });
+
+  it("still clears the session and navigates away when freeing the guest slot fails", async () => {
+    guestSession.save(tokens(1), "J9SGRJ");
+    fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+    renderApp("/ride", <Who />);
+    expect(await screen.findByText("guest:Guest 7F3A")).toBeInTheDocument();
+
+    await act(() => probe.logout!());
+
+    expect(guestSession.load()).toBeNull();
+    expect(navigateTo).toHaveBeenCalledWith("/join?code=J9SGRJ");
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+  });
+
+  it("treats an expired stored Keycloak session as signed out on Leave", async () => {
+    oidcUser = { ...OPS_USER, expired: true };
+    guestSession.save(tokens(1), "J9SGRJ");
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     renderApp("/ride", <Who />);
     expect(await screen.findByText("guest:Guest 7F3A")).toBeInTheDocument();
 

@@ -3,14 +3,15 @@ import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { useApi } from "../api/ApiScope";
 import { fetchHistoryPage, type HistoryRide } from "../api/history";
+import { useAuth } from "../auth/AuthProvider";
 import { formatDuration, formatWhen, tripFare } from "./format";
 import { StatusChips } from "./StatusChips";
 
 /** Starts loading the next page this far before the end of the list scrolls into view. */
 const PREFETCH_MARGIN = "480px";
 
-/** Query key of the rider's history pages. */
-const HISTORY_KEY = ["history", "rides"] as const;
+/** Query key of one rider's history pages. */
+const HISTORY_KEY = (userId: string) => ["history", userId, "rides"] as const;
 
 /**
  * Calls onVisible whenever the sentinel is within the prefetch margin of the
@@ -77,8 +78,10 @@ function ListSkeleton() {
  */
 export function TripList() {
   const api = useApi();
+  // RequireAuth guarantees a signed-in user whenever this renders.
+  const { user } = useAuth();
   const query = useInfiniteQuery({
-    queryKey: HISTORY_KEY,
+    queryKey: HISTORY_KEY(user!.id),
     queryFn: ({ pageParam, signal }) => fetchHistoryPage(api, pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor,

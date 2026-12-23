@@ -5,6 +5,7 @@ import type { LngLat as MapLngLat } from "maplibre-gl";
 import { useCallback, useState, type ReactNode } from "react";
 import { useApi } from "../api/ApiScope";
 import { ApiError } from "../api/client";
+import { cancelRide } from "../api/trips";
 import { useAuth } from "../auth/AuthProvider";
 import { RequireAuth } from "../auth/RequireAuth";
 import { BottomSheet, PeekEnd, type Snap } from "../components/BottomSheet";
@@ -178,7 +179,7 @@ function Ride() {
   const cancel = useCallback(async () => {
     if (!tripId) return;
     try {
-      applyTrip(await api<TripView>(`/api/trips/rides/${encodeURIComponent(tripId)}/cancel`, { method: "POST" }));
+      applyTrip(await cancelRide(api, tripId));
     } catch (err) {
       console.warn("cancel:", err);
       const current = err instanceof ApiError ? (err.body as { trip?: TripView } | undefined)?.trip : undefined;

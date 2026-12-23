@@ -82,3 +82,11 @@ export function fetchJoinCode(api: ApiFetch, signal?: AbortSignal): Promise<Join
 export function rotateJoinCode(api: ApiFetch): Promise<JoinCode> {
   return api<JoinCode>("/api/join/code/rotate", { method: "POST" });
 }
+
+/**
+ * Ends the calling guest's own session, freeing their slot under the join cap.
+ * The request outlives the page, since Leave navigates away at once.
+ */
+export function deleteGuestSelf(api: ApiFetch): Promise<void> {
+  return api<void>("/api/join/me", { method: "DELETE", keepalive: true });
+}

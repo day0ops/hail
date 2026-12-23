@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { User, UserManager } from "oidc-client-ts";
 import { ApiScope } from "../api/ApiScope";
+import { createApiFetch } from "../api/client";
+import { deleteGuestSelf } from "../api/join";
+import { cancelCurrentRide } from "../api/trips";
 import { loadConfig } from "../config";
 import * as guestSession from "./guestSession";
 import { navigateTo, reloadPage } from "./navigation";
@@ -34,6 +37,19 @@ const OidcViewContext = createContext<AuthContextValue | null>(null);
 
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
+/** Longest Leave waits for a valid token before it gives up on freeing the guest slot. */
+const LEAVE_TOKEN_MS = 3_000;
+/** Longest Leave waits for the guest's ride to be cancelled. */
+const LEAVE_CANCEL_MS = 1_000;
+
+/** Settles like p, or rejects once ms pass. */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
 
 function currentRoute(): string {
   const { pathname, search, hash } = window.location;
@@ -217,9 +233,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!leaving) return;
     // Decide only once the stored Keycloak session (if any) has loaded.
     await oidcSettled.promise;
-    const signedIn = (await managerRef.current?.getUser()) != null;
+    const user = await managerRef.current?.getUser();
+    const signedIn = user != null && !user.expired;
     // Blocks RequireAuth's login() while the page navigates away.
     if (!signedIn) redirecting.current = true;
+    const warn = (err: unknown) => console.warn("auth: failed to free the guest slot", err);
+    try {
+      // An expired token can only be refreshed while the session is still stored.
+      const token = await within(guestSession.accessToken(), LEAVE_TOKEN_MS);
+      const api = createApiFetch(() => Promise.resolve(token));
+      // Before the guest is gone, or their ride would run on without them.
+      await within(cancelCurrentRide(api), LEAVE_CANCEL_MS).catch((err: unknown) => console.warn("auth: ride not cancelled on leave", err));
+      // Fired, not awaited: a slow or failed request must not strand the guest on the page.
+      void deleteGuestSelf(api).catch(warn);
+    } catch (err) {
+      warn(err);
+    }
     guestSession.clear();
     // A full load resets the stream and query cache for the next identity.
     navigateTo(signedIn ? "/ride" : guestSession.joinPath(leaving.code));

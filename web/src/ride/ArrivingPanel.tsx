@@ -33,10 +33,10 @@ export function ArrivingPanel({ trip, leg, onCancel }: ArrivingPanelProps) {
         {leg.meters === undefined ? `${name} is heading to you` : `${name} is ${formatDistance(leg.meters)} away`}
       </p>
       <Progress fraction={leg.fraction} label="Driver progress to pickup" />
+      <TripActions onCancel={onCancel} />
       <PeekEnd />
       <Stops pickup={trip.pickup} dropoff={trip.dropoff} pickupMeta={eta ? `Pickup · ${eta}` : "Pickup"} />
       {driver && <DriverCard driver={driver} />}
-      <TripActions onCancel={onCancel} />
     </div>
   );
 }

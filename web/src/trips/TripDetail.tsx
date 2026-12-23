@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { useApi } from "../api/ApiScope";
 import { fetchHistoryRide, type HistoryRide } from "../api/history";
+import { useAuth } from "../auth/AuthProvider";
 import { BottomSheet, PeekEnd, type Snap } from "../components/BottomSheet";
 import { PHONE_QUERY, useMediaQuery } from "../components/useMediaQuery";
 import { usePanelLeft } from "../components/usePanelLeft";
@@ -17,6 +18,9 @@ import { routePoints, snapped, useRoute } from "../ride/useRoute";
 import { ACCENT, useTheme } from "../theme/ThemeProvider";
 import { formatDuration, formatTime, formatWhen, PAYMENT, tripFare } from "./format";
 import { StatusChips } from "./StatusChips";
+
+/** Query key of one ride in a rider's history. */
+const RIDE_KEY = (userId: string, tripId: string) => ["history", userId, "ride", tripId] as const;
 
 function summary(ride: HistoryRide): string {
   switch (ride.status) {
@@ -160,8 +164,10 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
 export function TripDetail({ tripId }: { tripId: string }) {
   const { theme } = useTheme();
   const api = useApi();
+  // RequireAuth guarantees a signed-in user whenever this renders.
+  const { user } = useAuth();
   const query = useQuery({
-    queryKey: ["history", "ride", tripId],
+    queryKey: RIDE_KEY(user!.id, tripId),
     queryFn: ({ signal }) => fetchHistoryRide(api, tripId, signal),
     // A pending payment settles after the ride ends, so a revisit refetches.
     staleTime: 0,

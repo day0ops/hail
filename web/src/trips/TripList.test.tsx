@@ -7,6 +7,9 @@ import { historyRide, json } from "./fixtures";
 import { formatWhen } from "./format";
 import { TripList } from "./TripList";
 
+let userId: string;
+vi.mock("../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: userId } }) }));
+
 const fetchMock = vi.fn<typeof fetch>();
 
 /** IntersectionObserver stand-in: scrollToEnd() reports every observed sentinel as visible. */
@@ -61,6 +64,7 @@ function renderList() {
 }
 
 beforeEach(() => {
+  userId = "u1";
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("IntersectionObserver", StubObserver);
 });
@@ -72,6 +76,20 @@ afterEach(() => {
 });
 
 describe("TripList", () => {
+  it("never shows one rider's cached rides to the next", async () => {
+    serve({ "": { rides: [historyRide()] } });
+    const router = renderList();
+    expect(await screen.findByText("Golden Gate Park")).toBeInTheDocument();
+    await act(() => router.navigate({ to: "/ride" }));
+
+    userId = "u2";
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    await act(() => router.navigate({ to: "/trips" }));
+
+    expect(await screen.findByRole("status", { name: "Loading your trips" })).toBeInTheDocument();
+    expect(screen.queryByText("Golden Gate Park")).not.toBeInTheDocument();
+  });
+
   it("lists rides newest first with date, destination, duration, fare and status", async () => {
     serve({
       "": {

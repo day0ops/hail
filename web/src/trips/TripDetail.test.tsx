@@ -1,5 +1,5 @@
 import { useParams } from "@tanstack/react-router";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,9 @@ import { historyRide, json } from "./fixtures";
 import { formatTime, formatWhen } from "./format";
 import { TripDetail } from "./TripDetail";
 import { TripList } from "./TripList";
+
+let userId: string;
+vi.mock("../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: userId } }) }));
 
 vi.mock("../map/MapView", () => ({
   MapView: ({ children }: { children?: ReactNode }) => <div data-testid="map">{children}</div>,
@@ -54,6 +57,7 @@ function renderDetail(initial = "/trips/t1") {
 }
 
 beforeEach(() => {
+  userId = "u1";
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal(
@@ -73,6 +77,20 @@ afterEach(() => {
 });
 
 describe("TripDetail", () => {
+  it("never shows one rider's cached ride to the next", async () => {
+    serve(historyRide({ tripId: "t1" }));
+    const router = renderDetail();
+    expect(await screen.findAllByText("Golden Gate Park")).not.toHaveLength(0);
+    await act(() => router.navigate({ to: "/trips" }));
+
+    userId = "u2";
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    await act(() => router.navigate({ to: "/trips/$tripId", params: { tripId: "t1" } }));
+
+    expect(router.state.location.pathname).toBe("/trips/t1");
+    expect(screen.queryByText("Golden Gate Park")).not.toBeInTheDocument();
+  });
+
   it("goes back in history when opened from the list, so the list keeps its scroll position", async () => {
     serve(historyRide());
     const router = renderDetail("/trips");

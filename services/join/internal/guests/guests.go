@@ -31,6 +31,8 @@ const (
 	passwordBytes = 32
 	// joinTimeout bounds creating and signing in one guest.
 	joinTimeout = 10 * time.Second
+	// deleteTimeout bounds deleting one guest that leaves.
+	deleteTimeout = 10 * time.Second
 )
 
 // Errors returned by Join, Refresh and DeleteGuest.
@@ -232,6 +234,10 @@ func (s *Service) Count(ctx context.Context) (int, error) {
 // guest, so a forged guest header can never delete a regular rider. A user
 // already gone counts as deleted.
 func (s *Service) DeleteGuest(ctx context.Context, id string) error {
+	// Detached from the request: a leaving guest's page navigates away, and a
+	// delete stopped halfway leaves a guest that holds a cap slot for TTL.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteTimeout)
+	defer cancel()
 	guest, err := s.Keycloak.IsGuest(ctx, id)
 	if errors.Is(err, keycloak.ErrUserNotFound) {
 		return nil

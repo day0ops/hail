@@ -106,3 +106,10 @@ const TERMINAL: ReadonlySet<TripState> = new Set(["Completed", "Cancelled", "NoD
 export function isTerminal(state: TripState): boolean {
   return TERMINAL.has(state);
 }
+
+const CANCELLABLE: ReadonlySet<TripState> = new Set(["Requested", "DriverAssigned", "DriverArrived"]);
+
+/** Whether the rider can still cancel: until the driver starts the ride. */
+export function isCancellable(state: TripState): boolean {
+  return CANCELLABLE.has(state);
+}

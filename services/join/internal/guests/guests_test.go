@@ -87,7 +87,10 @@ func (f *fakeKeycloak) ListGuests(context.Context) ([]keycloak.User, error) {
 
 // IsGuest treats every created user as a guest unless its guest attribute
 // says otherwise.
-func (f *fakeKeycloak) IsGuest(_ context.Context, id string) (bool, error) {
+func (f *fakeKeycloak) IsGuest(ctx context.Context, id string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u, ok := f.users[id]
@@ -97,7 +100,10 @@ func (f *fakeKeycloak) IsGuest(_ context.Context, id string) (bool, error) {
 	return u.rep.Attributes["guest"][0] == "true", nil
 }
 
-func (f *fakeKeycloak) DeleteUser(_ context.Context, id string) error {
+func (f *fakeKeycloak) DeleteUser(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.users, id)
@@ -154,7 +160,9 @@ type fakeHistory struct {
 	failGuests   bool
 	deleted      []string
 	guestDeletes int
-	events       *[]string
+	// onDeleteRider, when set, runs before a rider's history is deleted.
+	onDeleteRider func()
+	events        *[]string
 }
 
 func (h *fakeHistory) DeleteGuests(context.Context) error {
@@ -170,7 +178,13 @@ func (h *fakeHistory) DeleteGuests(context.Context) error {
 	return nil
 }
 
-func (h *fakeHistory) DeleteRider(_ context.Context, riderID string) error {
+func (h *fakeHistory) DeleteRider(ctx context.Context, riderID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if h.onDeleteRider != nil {
+		h.onDeleteRider()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.fail[riderID] {
@@ -607,6 +621,28 @@ func TestDeleteGuestDeletesHistoryThenUser(t *testing.T) {
 	}
 	if len(events) != 2 {
 		t.Fatalf("second delete touched something: %v", events)
+	}
+}
+
+// TestDeleteGuestFinishesAfterTheClientDisconnects cancels the request
+// while the history is being deleted, as a page navigating away does: the
+// user must still go, or it holds a cap slot until the janitor runs.
+func TestDeleteGuestFinishesAfterTheClientDisconnects(t *testing.T) {
+	kc := newFakeKeycloak(fixedNow())
+	ctx, disconnect := context.WithCancel(context.Background())
+	defer disconnect()
+	h := &fakeHistory{onDeleteRider: disconnect}
+	s := newService(kc, h, fixedNow())
+	tok, err := s.Join(context.Background(), validCode, guestIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteGuest(ctx, tok.Guest.ID); err != nil {
+		t.Fatalf("DeleteGuest: %v", err)
+	}
+	if len(h.deleted) != 1 || len(kc.users) != 0 {
+		t.Fatalf("deleted history %v, users left %d; want the guest gone", h.deleted, len(kc.users))
 	}
 }
 
