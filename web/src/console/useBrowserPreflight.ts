@@ -38,8 +38,6 @@ function usePublicUrlCheck(joinCode: ConsoleQueries["joinCode"]): PreflightCheck
     queryFn: () => reaches(origin!),
     enabled: origin !== undefined,
     refetchInterval: 30_000,
-    // An offline browser must fail this check, not pause it.
-    networkMode: "always",
   });
 
   const name = "browser-public-url";
