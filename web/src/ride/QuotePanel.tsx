@@ -49,6 +49,11 @@ function refreshDelay(h: HeldQuote): number {
   return Number.isFinite(ms) ? Math.max(MIN_REFRESH_MS, ms) : MIN_REFRESH_MS;
 }
 
+/** The quoted pickup wait in whole minutes, rounded up so it never promises too little. */
+function pickupEta(seconds: number): string {
+  return `${Math.max(1, Math.ceil(seconds / 60))} min`;
+}
+
 function quoteError(err: unknown): string {
   if (err instanceof ApiError && err.code === "outside_service_area") {
     return "Pickup and drop-off both need to be inside San Francisco.";
@@ -89,6 +94,7 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
   const [tripId] = useState(newTripId);
+  const [refreshFailures, setRefreshFailures] = useState(0);
   const quoteRef = useRef<HeldQuote | null>(null);
   const inFlight = useRef(false);
 
@@ -104,6 +110,8 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
     quoteRef.current = h;
     setHeld(h);
     setLoadError(null);
+    // Drops a retry still pending from an earlier failure, which would replace this price early.
+    setRefreshFailures(0);
     return q;
   }, [api, pickup, dropoff]);
 
@@ -111,6 +119,9 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
     requote().catch((err: unknown) => {
       console.warn("quote:", err);
       setLoadError(quoteError(err));
+      // A background refresh (one after the first successful load) has no other path to
+      // retry: the refresh timer below only re-arms on a new held quote, which this lacks.
+      if (quoteRef.current) setRefreshFailures((n) => n + 1);
     });
   }, [requote]);
 
@@ -122,6 +133,13 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
     const id = setTimeout(load, refreshDelay(held));
     return () => clearTimeout(id);
   }, [held, load]);
+
+  // Retry a failed background refresh on its own; Confirm stays enabled meanwhile.
+  useEffect(() => {
+    if (refreshFailures === 0) return;
+    const id = setTimeout(load, MIN_REFRESH_MS);
+    return () => clearTimeout(id);
+  }, [refreshFailures, load]);
 
   const book = (q: Quote) =>
     api<TripView>("/api/trips/rides", {
@@ -186,7 +204,11 @@ export function QuotePanel({ pickup, dropoff, distanceMeters, onTrip, onBack }: 
             {formatFare(quote.fareCents, quote.currency)}
           </p>
           <p className="subtle">
-            {[distanceMeters ? formatDistance(distanceMeters) : null, tripSeconds ? `about ${formatCountdown(tripSeconds)} trip` : null]
+            {[
+              quote.pickupEtaSeconds ? `Driver ${pickupEta(quote.pickupEtaSeconds)} away` : null,
+              distanceMeters ? formatDistance(distanceMeters) : null,
+              tripSeconds ? `about ${formatCountdown(tripSeconds)} trip` : null,
+            ]
               .filter(Boolean)
               .join(" · ") || "Fare locked in when you confirm"}
           </p>

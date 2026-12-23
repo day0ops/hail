@@ -87,6 +87,8 @@ export interface Quote {
   expiresAt: string;
   /** The quote's lifetime from when the response was sent. */
   expiresInSeconds: number;
+  /** Estimated seconds to pickup, when a nearby driver is known. */
+  pickupEtaSeconds?: number;
 }
 
 /** gazetteer.Entry from the places service. */

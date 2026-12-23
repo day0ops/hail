@@ -9,14 +9,14 @@ const PICKUP_TARGET_S = 20;
 const TRIP_TARGET_S = 60;
 
 /**
- * Seconds left on the simulated leg. Below the simulator's minimum speed
- * (a driver waiting for its route or dwelling at arrival reports 0) the minimum is used, so
- * the countdown neither jumps to infinity nor goes negative.
+ * Seconds left on the simulated leg, paced by the car's live published
+ * speed. Null when that speed is 0 or missing (dwelling, or just assigned
+ * and not yet moving), since the real pace is unknown; callers show the
+ * last value they had instead of guessing one.
  */
-export function remainingSeconds(routeRemainingMeters: number, speedMps: number): number {
-  const meters = Math.max(0, routeRemainingMeters);
-  const speed = Number.isFinite(speedMps) ? Math.max(speedMps, MIN_SPEED) : MIN_SPEED;
-  return Math.ceil(meters / speed);
+export function remainingSeconds(remainingMeters: number, speedMps: number): number | null {
+  if (!Number.isFinite(speedMps) || speedMps <= 0) return null;
+  return Math.ceil(Math.max(0, remainingMeters) / speedMps);
 }
 
 /** The speed in m/s the driver simulator paces a leg of this length at. */
@@ -99,7 +99,7 @@ function toLngLat(c: readonly number[]): LngLat {
 
 /** Live countdown for the current leg, derived from simulated progress. */
 export interface LegProgress {
-  /** Seconds left, or undefined until the driver's position is known. */
+  /** Seconds left, or undefined while the driver's position or pace is unknown. */
   seconds?: number;
   meters?: number;
   /** 0 to 1 along the leg. */
@@ -108,10 +108,11 @@ export interface LegProgress {
 
 /**
  * Seconds, metres and fraction left on a leg, from the car's position along
- * the leg's route (or straight-line distance until the route loads). The
- * reported speed is used only while the driver is moving on this leg: right
- * after assignment the simulator reports speed 0, so until then the leg's
- * paced speed stands in.
+ * the leg's route (or straight-line distance until the route loads). Seconds
+ * are paced by the car's live published speed, so they go undefined whenever
+ * that speed is 0 (dwelling, or just assigned and not yet moving) or the car
+ * is not on this leg yet (its last cruising position can arrive after the
+ * assignment, at a speed the leg won't have).
  */
 export function legProgress(
   driver: DriverPosition | undefined,
@@ -120,15 +121,15 @@ export function legProgress(
   leg: "pickup" | "trip",
 ): LegProgress {
   if (!driver) return { fraction: 0 };
-  const moving = driver.status === (leg === "pickup" ? "enroute" : "ontrip") && driver.speed > 0;
+  const onLeg = driver.status === (leg === "pickup" ? "enroute" : "ontrip");
+  const secondsFor = (meters: number) => (onLeg ? (remainingSeconds(meters, driver.speed) ?? undefined) : undefined);
   if (!route || route.length < 2) {
     const meters = haversineMeters(driver, target);
-    return { meters, seconds: remainingSeconds(meters, moving ? driver.speed : legSpeed(meters, leg)), fraction: 0 };
+    return { meters, seconds: secondsFor(meters), fraction: 0 };
   }
   const meters = remainingAlong(route, driver);
   const total = lineMeters(route);
-  const speed = moving ? driver.speed : legSpeed(total, leg);
-  return { meters, seconds: remainingSeconds(meters, speed), fraction: total > 0 ? 1 - meters / total : 1 };
+  return { meters, seconds: secondsFor(meters), fraction: total > 0 ? 1 - meters / total : 1 };
 }
 
 /** "45 sec", "1 min", "12 min": the countdown copy for a number of seconds. */

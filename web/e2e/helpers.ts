@@ -21,7 +21,7 @@ export const SCREENSHOTS = fileURLToPath(new URL("screenshots/", import.meta.url
 /** Where the suite points; `make e2e-ui` passes PUBLIC_URL through. */
 export const PUBLIC_URL = (process.env.PUBLIC_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
-/** Leg targets and speed cap, copied from pkg/sim/pacing.go. */
+/** Test budgets, not app behaviour: the leg targets and speed cap of pkg/sim/pacing.go, which the simulator paces legs by. */
 const PACING = { pickupTargetS: 20, tripTargetS: 60, maxSpeedMps: 25 };
 
 /**

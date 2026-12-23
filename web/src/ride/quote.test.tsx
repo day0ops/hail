@@ -73,6 +73,62 @@ describe("QuotePanel", () => {
     expect(screen.getByText("5.7 mi · about 6 min trip")).toBeVisible();
   });
 
+  it.each([
+    [20, "1 min"],
+    [60, "1 min"],
+    [95, "2 min"],
+    [130, "3 min"],
+  ])("rounds a pickup ETA of %i s up to %s", async (pickupEtaSeconds, copy) => {
+    fetchMock.mockResolvedValueOnce(json({ ...quote(1804, "q1"), pickupEtaSeconds }));
+    await mount();
+    expect(screen.getByText(new RegExp(`Driver ${copy} away`))).toBeVisible();
+  });
+
+  it("renders nothing extra when the pickup ETA is absent", async () => {
+    fetchMock.mockResolvedValueOnce(json(quote(1804, "q1")));
+    await mount();
+    expect(screen.queryByText(/Driver/)).not.toBeInTheDocument();
+    expect(screen.getByText("5.7 mi · about 6 min trip")).toBeVisible();
+  });
+
+  it("retries after a failed background refresh and keeps Confirm enabled", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(quote(1804, "q1", 15_000)))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(json(quote(1950, "q2", 15_000)));
+    const { confirm } = await mount();
+
+    // The background refresh fires at the quote's lifetime less the margin (10 s here) and fails.
+    await run(10_000);
+    expect(fetchMock.mock.calls.filter(([p]) => p === "/api/trips/quotes")).toHaveLength(2);
+    expect(screen.getByText("$18.04")).toBeVisible();
+    expect(confirm()).not.toBeDisabled();
+
+    // No other timer re-arms on a failed refresh, so the retry must fire on its own after MIN_REFRESH_MS.
+    await run(10_000);
+    expect(fetchMock.mock.calls.filter(([p]) => p === "/api/trips/quotes")).toHaveLength(3);
+    expect(screen.getByText("$19.50")).toBeVisible();
+  });
+
+  it("drops the pending retry once Confirm has fetched a new price", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(quote(1804, "q1", 15_000)))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementationOnce(() => Promise.resolve(json(quote(1950, "q2"))))
+      .mockImplementation(() => Promise.resolve(json(quote(2100, "q3"))));
+    const { confirm } = await mount();
+
+    // The refresh at 10 s fails and schedules a retry; Confirm re-quotes the expired price before it fires.
+    await run(11_000);
+    fireEvent.click(confirm());
+    await flush();
+    expect(screen.getByText("$19.50")).toBeVisible();
+
+    await run(20_000);
+    expect(calls("/api/trips/quotes")).toHaveLength(3);
+    expect(screen.getByText("$19.50")).toBeVisible();
+  });
+
   it("re-quotes a Confirm after expiry and books at once when the fare is unchanged", async () => {
     const onTrip = vi.fn();
     fetchMock

@@ -14,7 +14,7 @@ import {
 
 describe("remainingSeconds", () => {
   it("divides the remaining route by the simulated speed", () => {
-    expect(remainingSeconds(250, 12.5)).toBe(20);
+    expect(remainingSeconds(500, 10)).toBe(50);
     expect(remainingSeconds(251, 12.5)).toBe(21);
   });
 
@@ -23,10 +23,10 @@ describe("remainingSeconds", () => {
     expect(remainingSeconds(0, 10)).toBe(0);
   });
 
-  it("stays finite and stable when the speed is zero, tiny or missing", () => {
-    expect(remainingSeconds(400, 0)).toBe(100);
-    expect(remainingSeconds(400, 0.01)).toBe(100);
-    expect(remainingSeconds(400, Number.NaN)).toBe(100);
+  it("is null when the speed is zero or not a finite positive number, so callers show the last value", () => {
+    expect(remainingSeconds(500, 0)).toBeNull();
+    expect(remainingSeconds(400, Number.NaN)).toBeNull();
+    expect(remainingSeconds(400, -5)).toBeNull();
   });
 });
 
@@ -111,14 +111,27 @@ describe("legProgress", () => {
     expect(p.seconds).toBe(Math.ceil(total / 2 / 10));
   });
 
-  it("uses the leg's paced speed when the driver reports speed 0 right after assignment", () => {
+  it("leaves seconds undefined when the driver reports speed 0, so the panel keeps its last value", () => {
     const p = legProgress(at(37.79, 0), { lng: -122.4, lat: 37.8 }, route, "pickup");
-    expect(p.seconds).toBe(simulatedLegSeconds(total, "pickup"));
+    expect(p.seconds).toBeUndefined();
+    expect(p.meters).toBeCloseTo(total, 3);
+  });
+
+  it.each([
+    ["idle", "pickup"],
+    ["ontrip", "pickup"],
+    ["enroute", "trip"],
+  ] as const)("ignores the speed of an %s driver on the %s leg", (status, leg) => {
+    // A cruising car's last position can arrive just after it is assigned.
+    const p = legProgress(at(37.795, 10, status), { lng: -122.4, lat: 37.8 }, route, leg);
+    expect(p.seconds).toBeUndefined();
+    expect(p.meters).toBeCloseTo(total / 2, 0);
   });
 
   it("falls back to straight-line distance before the route loads", () => {
     const p = legProgress(at(37.79, 10, "ontrip"), { lng: -122.4, lat: 37.8 }, null, "trip");
     expect(p.meters).toBeCloseTo(total, 3);
+    expect(p.seconds).toBe(Math.ceil(total / 10));
     expect(p.fraction).toBe(0);
   });
 });
