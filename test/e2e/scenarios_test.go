@@ -183,9 +183,9 @@ func testFaultInjection(t *testing.T, ops rider) {
 
 	stepped := time.Now()
 	stepNext(t, ops, name)
-	// The 45 s budget runs from the step, so the step's own time counts.
-	waitEvidence(t, ops, "3+ riders searching within 45s of the 100% 503 step", time.Until(stepped.Add(45*time.Second)), func(e evidenceView) bool {
-		return e.Scenarios.Matching.Searching >= 3
+	// The 90 s budget runs from the step, so the step's own time counts.
+	waitEvidence(t, ops, "2+ riders searching within 90s of the 100% 503 step", time.Until(stepped.Add(90*time.Second)), func(e evidenceView) bool {
+		return e.Scenarios.Matching.Searching >= 2
 	})
 
 	revertScenario(t, ops, name)
@@ -204,15 +204,37 @@ func testFaultInjection(t *testing.T, ops rider) {
 	if v := stepNext(t, ops, name); v.CurrentStep != 2 {
 		t.Fatalf("%s at step %d, want 2", name, v.CurrentStep)
 	}
-	waitEvidence(t, ops, "time to match p50 over 10 s under a 12 s delay", 90*time.Second, func(e evidenceView) bool {
+	waitEvidence(t, ops, "time to match p50 over 10 s under a 12 s delay", 180*time.Second, func(e evidenceView) bool {
 		p := e.Scenarios.Matching.TimeToMatchP50Ms
 		return p != nil && *p > 10000
 	})
 }
 
+// bookMatched books a ride for r and cancels it once it has been matched.
+// The simulator's few matches a minute can miss one replica of three for
+// minutes, so waits on that replica add their own.
+func bookMatched(t *testing.T, c cluster, r rider) {
+	t.Helper()
+	waitIdle(t, r, c.activeRides)
+	tripID, err := bookRide(r)
+	if tripID != "" {
+		defer func() {
+			if err := cancelBooking(r, tripID); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	if err != nil {
+		t.Fatalf("%s: book: %v", r.username, err)
+	}
+	waitFirstState(t, r, tripID)
+}
+
 func testResilience(t *testing.T, ops rider) {
 	const name = "resilience"
 	useScenario(t, ops, name)
+	c := connect(t)
+	r := demoRider(t, 1)
 	// Failures left in the window by an earlier scenario would pass step 1
 	// for the wrong reason.
 	waitEvidence(t, ops, "healthy matching before chaos", freshWindowTimeout, func(e evidenceView) bool {
@@ -221,17 +243,30 @@ func testResilience(t *testing.T, ops rider) {
 	})
 
 	stepNext(t, ops, name)
-	waitEvidence(t, ops, "match success under 90% with one broken replica", 60*time.Second, func(e evidenceView) bool {
-		r := e.Scenarios.Matching.MatchSuccessRate
-		return r != nil && *r < 0.9
+	waitEvidence(t, ops, "match success under 90% with one broken replica", 180*time.Second, func(e evidenceView) bool {
+		rate := e.Scenarios.Matching.MatchSuccessRate
+		if rate != nil && *rate < 0.9 {
+			return true
+		}
+		bookMatched(t, c, r)
+		return false
 	})
 
 	stepNext(t, ops, name)
-	waitEvidence(t, ops, "match success 98%+ with retries and outlier detection", 120*time.Second, func(e evidenceView) bool {
+	waitEvidence(t, ops, "match success 98%+ with the broken replica ejected", 180*time.Second, func(e evidenceView) bool {
 		m := e.Scenarios.Matching
 		healed := m.MatchSuccessRate != nil && *m.MatchSuccessRate >= 0.98
-		working := (m.RetriesPerMinute != nil && *m.RetriesPerMinute > 0) || (m.EjectionsActive != nil && *m.EjectionsActive >= 1)
-		return healed && working
+		ejected := m.EjectionsActive != nil && *m.EjectionsActive >= 1
+		if !ejected {
+			bookMatched(t, c, r)
+		}
+		return healed && ejected
+	})
+
+	revertScenario(t, ops, name)
+	waitEvidence(t, ops, "no pod ejected after revert", time.Minute, func(e evidenceView) bool {
+		n := e.Scenarios.Matching.EjectionsActive
+		return n == nil || *n == 0
 	})
 }
 

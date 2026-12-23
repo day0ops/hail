@@ -1,5 +1,5 @@
 // Command rider-simulator runs the simulated rider population: it keeps
-// 75-85 short trips active by quoting and booking against trip-service,
+// 7-9 short trips active by quoting and booking against trip-service,
 // follows each trip through query-service, and sends unsampled browsing
 // quote traffic. Riders authenticate with identity headers
 // (AUTH_MODE=direct) or with Keycloak tokens through the gateway

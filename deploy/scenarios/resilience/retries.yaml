@@ -35,7 +35,8 @@ spec:
   host: matching-v1.{{ .AppNamespace }}.svc.cluster.local
   trafficPolicy:
     outlierDetection:
-      consecutive5xxErrors: 3
+      # A few matches a minute: one failure has to be enough to eject a pod.
+      consecutive5xxErrors: 1
       interval: 5s
-      baseEjectionTime: 30s
+      baseEjectionTime: 120s
       maxEjectionPercent: 50

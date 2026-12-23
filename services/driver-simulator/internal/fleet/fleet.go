@@ -46,8 +46,8 @@ type Stream interface {
 	Follow(ctx context.Context, fromSeq uint64, fn func(events.Envelope)) error
 }
 
-// Config wires a Fleet. Sizes are explicit; the service passes 40, 10
-// and 200.
+// Config wires a Fleet. Sizes are explicit; the service passes 20, 8
+// and 120.
 type Config struct {
 	Router    Router
 	Commands  Commands

@@ -84,7 +84,8 @@ type DomainEvent struct {
 	At      time.Time `json:"at"`
 }
 
-// View is the GET /evidence body. Rates and splits cover the last 60 s.
+// View is the GET /evidence body. Rates and splits cover the last 60 s,
+// mirror ETAs the last 3 minutes.
 // Pointer fields are null when their source has no data or failed.
 type View struct {
 	Counters  Counters  `json:"counters"`

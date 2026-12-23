@@ -24,7 +24,7 @@ const (
 	// resetBound is the longest one reset may take.
 	resetBound = 30 * time.Second
 	// tripsFlowBound is how soon after a reset trips must flow again.
-	tripsFlowBound = 60 * time.Second
+	tripsFlowBound = 120 * time.Second
 	resets         = 10
 )
 

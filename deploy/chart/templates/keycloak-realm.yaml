@@ -160,7 +160,7 @@ ConfigMap. */}}
 
 {{- $simRiders := list }}
 {{- /* rider-simulator drives every one of these (riders.go defaultRiders). */}}
-{{- range $i := until 90 }}
+{{- range $i := until 20 }}
 {{- $n := add $i 1 }}
 {{- $tier := "standard" }}
 {{- if eq (mod $n 3) 0 }}{{ $tier = "beta" }}{{ end }}

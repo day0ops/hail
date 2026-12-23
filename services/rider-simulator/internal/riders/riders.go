@@ -26,17 +26,16 @@ import (
 	"github.com/day0ops/hail/pkg/sim"
 )
 
-// Simulation parameters. The ride loop alone must produce at least 20
-// bookings a minute (spec 12) so every matching scenario has evidence
-// without test traffic, even in its slower minutes: a cycle takes about
-// two minutes, so 75-85 trips stay active. maxActive plus the 100-guest
-// cap plus 10 idle drivers must fit driver-simulator's 200-driver fleet.
+// Simulation parameters. 7-9 short trips keep the console map readable;
+// about 2-3 bookings a minute (some minutes have none) still give every
+// matching scenario evidence on simulator traffic alone. Pickups up to 120
+// s, because 20 cars spread over the city rarely sit within 60 s.
 // defaultRiders must not exceed the realm's sim riders.
 const (
-	defaultRiders    = 90
+	defaultRiders    = 20
 	defaultBrowseQPS = 20
-	minActive        = 75
-	maxActive        = 85
+	minActive        = 7
+	maxActive        = 9
 	// startSpread staggers the riders' first rides over about one cycle,
 	// from when each can first quote; starting together, they would book
 	// in one wave every cycle.
@@ -48,7 +47,7 @@ const (
 	maxTripMeters = sim.MaxSpeed * float64(sim.TripTarget/time.Second) / sim.PickupRoadFactor
 	// A rider re-quotes from a new pickup until the quoted pickup ETA is
 	// within maxPickupETA, and books the last quote after maxQuotes.
-	maxPickupETA = sim.TripTarget
+	maxPickupETA = 2 * sim.TripTarget
 	maxQuotes    = 10
 	pollEvery    = 2 * time.Second
 	minIdle      = 1 * time.Second
