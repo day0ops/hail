@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -99,6 +101,36 @@ func TestProbeClassifiesRBACAndReset(t *testing.T) {
 	}
 	if gotPath != "/rides/t%201/complete" || gotBody != `{"distanceMeters":1000,"durationSeconds":60}` {
 		t.Fatalf("trip-complete sent path %q body %s", gotPath, gotBody)
+	}
+}
+
+// failingTransport fails every request with err.
+type failingTransport struct{ err error }
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+// TestProbeDeniedWhicheverSideSeesTheReset covers each error a reset
+// before the response can surface as, depending on whether the request's
+// write or the response's read meets it first.
+func TestProbeDeniedWhicheverSideSeesTheReset(t *testing.T) {
+	for name, err := range map[string]error{
+		"read reset":   &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
+		"write reset":  &net.OpError{Op: "write", Err: os.NewSyscallError("write", syscall.EPIPE)},
+		"write closed": &net.OpError{Op: "write", Err: net.ErrClosed},
+		"read eof":     io.EOF,
+	} {
+		p := &probes.Prober{HTTP: &http.Client{Transport: failingTransport{err}}, ExfilURL: "http://exfil.example"}
+		res, runErr := p.Run(context.Background(), probes.Exfil, probes.Request{})
+		if runErr != nil {
+			t.Fatalf("%s: Run: %v", name, runErr)
+		}
+		if res.Outcome != api.ProbeDenied || res.Detail != probes.DetailReset {
+			t.Errorf("%s: got %s %q, want denied", name, res.Outcome, res.Detail)
+		}
+	}
+	p := &probes.Prober{HTTP: &http.Client{Transport: failingTransport{context.DeadlineExceeded}}, ExfilURL: "http://exfil.example"}
+	if res, _ := p.Run(context.Background(), probes.Exfil, probes.Request{}); res.Outcome != api.ProbeError {
+		t.Errorf("timeout: got %s %q, want error", res.Outcome, res.Detail)
 	}
 }
 

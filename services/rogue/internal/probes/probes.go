@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -211,9 +212,11 @@ func (p *Prober) natsProbe(ctx context.Context) api.ProbeResult {
 
 // connError classifies a connection failure: a reset or a connection closed
 // before any response is an L4 denial, anything else (timeout, DNS) an
-// error.
+// error. The probe never closes its own connection early, so a write to a
+// broken or closed one is the same denial, met before the read sees it.
 func connError(err error) api.ProbeResult {
-	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
 		strings.Contains(err.Error(), "connection reset") {
 		return api.ProbeResult{Outcome: api.ProbeDenied, Detail: DetailReset}
 	}
