@@ -49,34 +49,32 @@ func NewIPLimiter(limit rate.Limit, burst, max int) *IPLimiter {
 	}
 }
 
-// Blocked returns how long ip must wait for a token, 0 when it has one. It
-// spends nothing.
-func (l *IPLimiter) Blocked(ip string, now time.Time) time.Duration {
+// Take reserves one token from ip's bucket and returns a refund that gives
+// it back, for a caller that turns out not to need it. It returns a
+// *RateLimitedError when the bucket is empty.
+func (l *IPLimiter) Take(ip string, now time.Time) (refund func(), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	el, ok := l.byIP[ip]
-	if !ok {
-		return 0
-	}
-	b := el.Value.(*ipBucket)
+	b := l.bucket(ip, now)
 	r := b.lim.ReserveN(now, 1)
 	if !r.OK() {
-		return time.Second
+		return nil, &RateLimitedError{RetryAfter: time.Second}
 	}
-	d := r.DelayFrom(now)
-	r.CancelAt(now)
-	if d > 0 && !b.logged {
-		b.logged = true
-		log.Printf("join: wrong codes from %s throttled", ip)
+	if d := r.DelayFrom(now); d > 0 {
+		r.CancelAt(now)
+		if !b.logged {
+			b.logged = true
+			log.Printf("join: wrong codes from %s throttled", ip)
+		}
+		return nil, &RateLimitedError{RetryAfter: d}
 	}
-	return d
+	return func() { r.CancelAt(now) }, nil
 }
 
-// Spend takes one token from ip's bucket, or returns a *RateLimitedError
-// when it is empty.
-func (l *IPLimiter) Spend(ip string, now time.Time) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// bucket returns ip's bucket, creating one if ip has none yet, moving it to
+// the front of the LRU and evicting refilled or excess buckets. Callers must
+// hold mu.
+func (l *IPLimiter) bucket(ip string, now time.Time) *ipBucket {
 	var b *ipBucket
 	if el, ok := l.byIP[ip]; ok {
 		b = el.Value.(*ipBucket)
@@ -90,7 +88,7 @@ func (l *IPLimiter) Spend(ip string, now time.Time) error {
 		l.byIP[ip] = l.lru.PushFront(b)
 	}
 	b.spent = now
-	return admit(b.lim, now)
+	return b
 }
 
 // evict drops buckets that have refilled, which are no different from new

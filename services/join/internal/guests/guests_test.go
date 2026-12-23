@@ -195,6 +195,14 @@ func (c *countingCodes) Check(ctx context.Context, code string) (bool, error) {
 	return fakeCodes{}.Check(ctx, code)
 }
 
+// atomicCountingCodes is countingCodes, safe for concurrent Check calls.
+type atomicCountingCodes struct{ checked atomic.Int64 }
+
+func (c *atomicCountingCodes) Check(ctx context.Context, code string) (bool, error) {
+	c.checked.Add(1)
+	return fakeCodes{}.Check(ctx, code)
+}
+
 // guestIP is the client IP joins come from unless a test says otherwise.
 const guestIP = "192.0.2.1"
 
@@ -457,10 +465,10 @@ func TestDrainedIPJoinsOnceRefilled(t *testing.T) {
 	}
 }
 
-// TestValidJoinsNeverTouchTheIPLimiter sends 200 right codes from one IP
-// with a one-token wrong-code bucket: none is throttled, and no bucket is
-// made.
-func TestValidJoinsNeverTouchTheIPLimiter(t *testing.T) {
+// TestValidJoinsRefundTheIPLimiter sends 200 right codes, one after
+// another, from one IP with a one-token wrong-code bucket: none is
+// throttled, and the bucket ends full.
+func TestValidJoinsRefundTheIPLimiter(t *testing.T) {
 	kc := newFakeKeycloak(fixedNow())
 	s := newService(kc, &fakeHistory{}, fixedNow())
 	s.InvalidLimiter = NewIPLimiter(5, 1, 100)
@@ -480,8 +488,62 @@ func TestValidJoinsNeverTouchTheIPLimiter(t *testing.T) {
 	if joined != 100 || capped != 100 {
 		t.Fatalf("joined %d, capped %d; want 100 and 100", joined, capped)
 	}
-	if n := len(s.InvalidLimiter.byIP); n != 0 {
-		t.Fatalf("valid joins made %d wrong-code buckets, want 0", n)
+	el, ok := s.InvalidLimiter.byIP[guestIP]
+	if !ok {
+		t.Fatal("valid joins made no wrong-code bucket for the IP")
+	}
+	if tokens := el.Value.(*ipBucket).lim.TokensAt(fixedNow()()); tokens != 1 {
+		t.Fatalf("bucket tokens after valid joins = %v, want 1 (full)", tokens)
+	}
+}
+
+// TestConcurrentWrongCodesNeverExceedBurst sends 200 concurrent wrong-code
+// joins from one IP against a 50-token bucket that never refills (rate 0):
+// the token must be reserved before the code is checked, or concurrent
+// requests can all see a token available and all reach Codes.Check.
+func TestConcurrentWrongCodesNeverExceedBurst(t *testing.T) {
+	kc := newFakeKeycloak(fixedNow())
+	s := newService(kc, &fakeHistory{}, fixedNow())
+	s.InvalidLimiter = NewIPLimiter(0, 50, 100)
+	codes := &atomicCountingCodes{}
+	s.Codes = codes
+
+	const n = 200
+	var (
+		wg          sync.WaitGroup
+		rateLimited atomic.Int64
+		invalid     atomic.Int64
+		other       atomic.Int64
+	)
+	wg.Add(n)
+	for range n {
+		go func() {
+			defer wg.Done()
+			_, err := s.Join(context.Background(), "ZZZZZZ", guestIP)
+			var rl *RateLimitedError
+			switch {
+			case errors.As(err, &rl):
+				rateLimited.Add(1)
+			case errors.Is(err, ErrInvalidCode):
+				invalid.Add(1)
+			default:
+				other.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := other.Load(); got != 0 {
+		t.Fatalf("%d joins returned an unexpected error", got)
+	}
+	if got := codes.checked.Load(); got != 50 {
+		t.Fatalf("codes checked = %d, want exactly 50", got)
+	}
+	if got := invalid.Load(); got != 50 {
+		t.Fatalf("ErrInvalidCode count = %d, want 50", got)
+	}
+	if got := rateLimited.Load(); got != 150 {
+		t.Fatalf("rate limited count = %d, want 150", got)
 	}
 }
 
@@ -489,13 +551,13 @@ func TestIPLimiterForgetsRefilledBuckets(t *testing.T) {
 	now := fixedNow()()
 	l := NewIPLimiter(5, 10, 100)
 	for i := range 3 {
-		if err := l.Spend(fmt.Sprintf("192.0.2.%d", i), now); err != nil {
+		if _, err := l.Take(fmt.Sprintf("192.0.2.%d", i), now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// 10 tokens at 5/s refill in 2s: the old buckets are dropped as soon as
 	// a new IP needs one.
-	if err := l.Spend("198.51.100.1", now.Add(2*time.Second)); err != nil {
+	if _, err := l.Take("198.51.100.1", now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(l.byIP); n != 1 {
@@ -507,7 +569,7 @@ func TestIPLimiterIsBounded(t *testing.T) {
 	now := fixedNow()()
 	l := NewIPLimiter(5, 10, 3)
 	for i := range 10 {
-		if err := l.Spend(fmt.Sprintf("192.0.2.%d", i), now); err != nil {
+		if _, err := l.Take(fmt.Sprintf("192.0.2.%d", i), now); err != nil {
 			t.Fatal(err)
 		}
 	}

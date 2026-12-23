@@ -93,6 +93,9 @@ func (a *API) join(w http.ResponseWriter, r *http.Request) {
 // X-Forwarded-For entry, which kgateway appends (the waypoint appends none),
 // so a client of the gateway cannot forge it. Without one it is the peer
 // address.
+//
+// In-mesh callers could forge X-Forwarded-For; that is out of scope, since in
+// the open state NATS exposes the join code anyway.
 func clientIP(r *http.Request) string {
 	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 		last := xff[len(xff)-1]
