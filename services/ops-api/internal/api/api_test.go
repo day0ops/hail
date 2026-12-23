@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,12 +207,110 @@ func TestResetEndSessionAndPreflight(t *testing.T) {
 	}
 }
 
-func TestResetFailureIs500(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/reset", nil)
-	rec := httptest.NewRecorder()
-	a := &api.API{Engine: stubEngine{}, Evidence: stubEvidence{}, Feed: stubFeed{}, Resetter: stubResetter{err: errors.New("reset: purge-streams: purge OPS: timeout")}}
-	a.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusInternalServerError || decode[errorBody](t, rec).Error.Code != "internal" {
-		t.Fatalf("status %d %s", rec.Code, rec.Body)
+// resetFailureBody decodes the api.resetFailure JSON shape.
+type resetFailureBody struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+	FailedStep string `json:"failedStep"`
+	// Steps stays nil for a JSON null, which clients cannot iterate.
+	Steps         []reset.Step `json:"steps"`
+	GuestsDeleted *int         `json:"guestsDeleted,omitempty"`
+}
+
+// resetDeps is every dependency of a real reset.Resetter. The call named
+// fail fails; every other one succeeds.
+type resetDeps struct{ fail string }
+
+func (d resetDeps) call(name string) error {
+	if name == d.fail {
+		return errors.New(name + " failed")
+	}
+	return nil
+}
+
+func (d resetDeps) Exclusive(_ context.Context, fn func(engine.Reverter) error) error {
+	if err := d.call("lock"); err != nil {
+		return err
+	}
+	return fn(d)
+}
+
+func (d resetDeps) RevertAll(context.Context) error               { return d.call("revert") }
+func (d resetDeps) Purge(context.Context, string) error           { return d.call("purge") }
+func (d resetDeps) Replicas(context.Context, string) (int, error) { return 1, nil }
+func (d resetDeps) Restart(context.Context, string) error         { return d.call("restart") }
+func (d resetDeps) Reset()                                        {}
+func (d resetDeps) DeleteGuestRides(context.Context) error        { return d.call("guest rides") }
+func (d resetDeps) RotateCode(context.Context) error              { return d.call("rotate") }
+
+func (d resetDeps) Scale(_ context.Context, _ string, replicas int) error {
+	if replicas == 0 {
+		return d.call("stop")
+	}
+	return d.call("start")
+}
+
+func (d resetDeps) WaitAvailable(context.Context, ...string) error { return d.call("wait") }
+
+func (d resetDeps) DeleteGuests(context.Context) (int, error) { return 3, d.call("guests") }
+
+// TestResetFailureNamesTheFailedStep drives the handler with the real
+// Resetter, whose recovery appends start-simulators after the step that
+// failed.
+func TestResetFailureNamesTheFailedStep(t *testing.T) {
+	const reset3 = "revert-scenarios,stop-simulators,purge-streams"
+	three := 3
+	zero := 0
+	for _, c := range []struct {
+		name, path, fail string
+		failedStep       string
+		steps            string
+		guestsDeleted    *int
+	}{
+		{"purge with recovery", "/reset", "purge", "purge-streams", reset3 + ",start-simulators", nil},
+		{"stop with recovery", "/reset", "stop", "stop-simulators", "revert-scenarios,stop-simulators,start-simulators", nil},
+		{"revert", "/reset", "revert", "revert-scenarios", "revert-scenarios", nil},
+		{"lock", "/reset", "lock", "lock-engine", "", nil},
+		{"end session lock", "/end-session", "lock", "lock-engine", "", &zero},
+		{"end session rotate", "/end-session", "rotate", "rotate-code", "", &zero},
+		{"end session guests", "/end-session", "guests", "delete-guests", "", &three},
+		{"end session purge", "/end-session", "purge", "purge-streams", reset3 + ",start-simulators", &three},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := resetDeps{fail: c.fail}
+			a := &api.API{Engine: stubEngine{}, Evidence: stubEvidence{}, Feed: stubFeed{}, Preflight: stubPreflight{}, Resetter: &reset.Resetter{
+				Engine: d, Streams: d, Deployments: d, Counters: d, History: d, Join: d,
+			}}
+			rec := httptest.NewRecorder()
+			a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, c.path, nil))
+			body := decode[resetFailureBody](t, rec)
+			if rec.Code != http.StatusInternalServerError || body.Error.Code != "reset_failed" {
+				t.Fatalf("got %d %s", rec.Code, rec.Body)
+			}
+			if !strings.Contains(body.Error.Message, c.fail+" failed") {
+				t.Errorf("message = %q, want the cause", body.Error.Message)
+			}
+			if body.FailedStep != c.failedStep {
+				t.Errorf("failedStep = %q, want %q", body.FailedStep, c.failedStep)
+			}
+			if body.Steps == nil {
+				t.Errorf("steps is null, want an array: %s", rec.Body)
+			}
+			names := make([]string, 0, len(body.Steps))
+			for _, s := range body.Steps {
+				names = append(names, s.Name)
+			}
+			if got := strings.Join(names, ","); got != c.steps {
+				t.Errorf("steps = %s, want %s", got, c.steps)
+			}
+			switch {
+			case c.guestsDeleted == nil && body.GuestsDeleted != nil:
+				t.Errorf("guestsDeleted = %d, want omitted", *body.GuestsDeleted)
+			case c.guestsDeleted != nil && (body.GuestsDeleted == nil || *body.GuestsDeleted != *c.guestsDeleted):
+				t.Errorf("guestsDeleted: got %s, want %d", rec.Body, *c.guestsDeleted)
+			}
+		})
 	}
 }

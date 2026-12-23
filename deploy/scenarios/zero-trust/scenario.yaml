@@ -1,4 +1,5 @@
 title: Zero-trust lock-down
+summary: Rogue pod attacks, lock down, attack again
 evidence: probes
 steps:
   - label: Attack (open)

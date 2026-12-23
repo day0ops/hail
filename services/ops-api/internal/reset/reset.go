@@ -112,6 +112,28 @@ type EndSessionResult struct {
 	Reset         Result `json:"reset"`
 }
 
+// Stages that can fail outside the timed steps: waiting for the engine's
+// lock, and end session's work before its reset.
+const (
+	stageLock         = "lock-engine"
+	stageRotateCode   = "rotate-code"
+	stageDeleteGuests = "delete-guests"
+)
+
+// StepError is every failure Reset and EndSession return, naming the step
+// or stage that failed. Recovery can run another step after it, so the
+// failed step is not always the last in Result.Steps.
+type StepError struct {
+	Step string
+	Err  error
+}
+
+// Error names the step and its cause.
+func (e *StepError) Error() string { return e.Step + ": " + e.Err.Error() }
+
+// Unwrap returns the cause.
+func (e *StepError) Unwrap() error { return e.Err }
+
 // Resetter runs reset and end session.
 type Resetter struct {
 	Engine      Engine
@@ -129,12 +151,12 @@ type Resetter struct {
 // the services holding trip state, starts the simulators and waits for all
 // of them. Guests and other history are kept. On failure it stops at the
 // failed step, starting the simulators again if it had stopped them, and
-// returns the steps run so far; running it again is safe.
+// returns the steps run so far with a *StepError; running it again is safe.
 func (r *Resetter) Reset(ctx context.Context) (Result, error) {
 	ctx, cancel := r.detach(ctx)
 	defer cancel()
 	var res Result
-	err := r.Engine.Exclusive(ctx, func(rv engine.Reverter) error {
+	err := r.exclusive(ctx, func(rv engine.Reverter) error {
 		var err error
 		res, err = r.reset(ctx, rv)
 		return err
@@ -144,24 +166,38 @@ func (r *Resetter) Reset(ctx context.Context) (Result, error) {
 
 // EndSession rotates the join code first, so no one joins while guests are
 // removed, then deletes every guest with its history, then resets. It
-// stops at the first failure.
+// stops at the first failure and returns a *StepError.
 func (r *Resetter) EndSession(ctx context.Context) (EndSessionResult, error) {
 	ctx, cancel := r.detach(ctx)
 	defer cancel()
 	var res EndSessionResult
-	err := r.Engine.Exclusive(ctx, func(rv engine.Reverter) error {
+	err := r.exclusive(ctx, func(rv engine.Reverter) error {
 		if err := r.Join.RotateCode(ctx); err != nil {
-			return fmt.Errorf("end session: rotate code: %w", err)
+			return fmt.Errorf("end session: %w", &StepError{Step: stageRotateCode, Err: err})
 		}
 		n, err := r.Join.DeleteGuests(ctx)
 		res.GuestsDeleted = n
 		if err != nil {
-			return fmt.Errorf("end session: delete guests: %w", err)
+			return fmt.Errorf("end session: %w", &StepError{Step: stageDeleteGuests, Err: err})
 		}
 		res.Reset, err = r.reset(ctx, rv)
 		return err
 	})
 	return res, err
+}
+
+// exclusive runs fn under the engine's lock, reporting a failure to get it
+// as its own stage.
+func (r *Resetter) exclusive(ctx context.Context, fn func(rv engine.Reverter) error) error {
+	locked := false
+	err := r.Engine.Exclusive(ctx, func(rv engine.Reverter) error {
+		locked = true
+		return fn(rv)
+	})
+	if err != nil && !locked {
+		return &StepError{Step: stageLock, Err: err}
+	}
+	return err
 }
 
 func (r *Resetter) detach(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -185,7 +221,7 @@ func (r *Resetter) reset(ctx context.Context, rv engine.Reverter) (Result, error
 		err := s.run(ctx)
 		res.Steps = append(res.Steps, Step{Name: s.name, DurationMs: time.Since(t).Milliseconds()})
 		if err != nil {
-			return fmt.Errorf("reset: %s: %w", s.name, err)
+			return fmt.Errorf("reset: %w", &StepError{Step: s.name, Err: err})
 		}
 		return nil
 	}
@@ -250,6 +286,7 @@ func (r *Resetter) reset(ctx context.Context, rv engine.Reverter) (Result, error
 		if err := timed(ctx, s); err != nil {
 			if simulatorsDown {
 				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+				// First in the join, the step that failed stays the one errors.As finds.
 				err = errors.Join(err, timed(rctx, startSimulators))
 				cancel()
 			}

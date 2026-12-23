@@ -1,4 +1,5 @@
 title: Egress control
+summary: Exfiltrate, lock egress, try again
 evidence: egress
 steps:
   - label: Exfiltrate (open)

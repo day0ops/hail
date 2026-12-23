@@ -1,4 +1,5 @@
 title: Pricing canary
+summary: Shift fares to pricing v2 in steps
 evidence: quotes
 excludes: [identity-routing]
 steps:

@@ -1,0 +1,5 @@
+title: Canary
+evidence: quotes
+steps:
+  - label: Beta riders to v2
+    action: kill-query-service

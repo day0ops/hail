@@ -58,6 +58,17 @@ type conflictBody struct {
 	BlockedBy []string `json:"blockedBy"`
 }
 
+// resetFailure is the 500 reset_failed body a failed reset or end session
+// answers: the shared error shape plus the step that failed, the reset
+// steps that ran (including any recovery after the failure) and, for end
+// session, the guests already deleted.
+type resetFailure struct {
+	httpx.ErrorBody
+	FailedStep    string       `json:"failedStep"`
+	Steps         []reset.Step `json:"steps"`
+	GuestsDeleted *int         `json:"guestsDeleted,omitempty"`
+}
+
 // EchoResponse is the GET /echo body.
 type EchoResponse struct {
 	Headers map[string]string `json:"headers"`
@@ -83,7 +94,7 @@ func (a *API) reset(w http.ResponseWriter, r *http.Request) {
 	res, err := a.Resetter.Reset(r.Context())
 	if err != nil {
 		log.Printf("ops-api: reset: %v", err)
-		httpx.WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeResetFailure(w, err, res.Steps, nil)
 		return
 	}
 	log.Printf("ops-api: reset in %d ms", res.DurationMs)
@@ -94,11 +105,34 @@ func (a *API) endSession(w http.ResponseWriter, r *http.Request) {
 	res, err := a.Resetter.EndSession(r.Context())
 	if err != nil {
 		log.Printf("ops-api: end session: %v", err)
-		httpx.WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeResetFailure(w, err, res.Reset.Steps, &res.GuestsDeleted)
 		return
 	}
 	log.Printf("ops-api: end session deleted %d guests, reset in %d ms", res.GuestsDeleted, res.Reset.DurationMs)
 	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+// writeResetFailure answers a failed reset or end session with the step that
+// failed and the steps that ran, so the console can show why it failed
+// rather than just that it did. guestsDeleted is nil for /reset, where
+// nothing is ever deleted.
+func writeResetFailure(w http.ResponseWriter, err error, steps []reset.Step, guestsDeleted *int) {
+	var failedStep string
+	var stepErr *reset.StepError
+	if errors.As(err, &stepErr) {
+		failedStep = stepErr.Step
+	}
+	// A failure before the first step has none; clients iterate steps, so
+	// it must not encode as null.
+	if steps == nil {
+		steps = []reset.Step{}
+	}
+	httpx.WriteJSON(w, http.StatusInternalServerError, resetFailure{
+		ErrorBody:     httpx.ErrorBody{Error: httpx.Error{Code: "reset_failed", Message: err.Error()}},
+		FailedStep:    failedStep,
+		Steps:         steps,
+		GuestsDeleted: guestsDeleted,
+	})
 }
 
 func (a *API) preflight(w http.ResponseWriter, r *http.Request) {

@@ -41,6 +41,8 @@ type Trips struct {
 	mu        sync.Mutex
 	byID      map[string]*trip
 	lastPrune time.Time
+	// Now defaults to time.Now.
+	Now func() time.Time
 }
 
 // NewTrips returns an empty Trips.
@@ -148,7 +150,7 @@ func (t *Trips) counts(now time.Time) (active, searching int) {
 // rider, the only kind a rogue probe may complete, or false if there is
 // none.
 func (t *Trips) PickProbeTrip() (string, bool) {
-	now := time.Now()
+	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for id, tr := range t.byID {
@@ -157,4 +159,11 @@ func (t *Trips) PickProbeTrip() (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func (t *Trips) now() time.Time {
+	if t.Now != nil {
+		return t.Now()
+	}
+	return time.Now()
 }

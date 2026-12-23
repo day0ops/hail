@@ -90,6 +90,7 @@ type StepView struct {
 type ScenarioView struct {
 	Name     string `json:"name"`
 	Title    string `json:"title"`
+	Summary  string `json:"summary"`
 	Evidence string `json:"evidence"`
 	// CurrentStep is 1-based; 0 means reverted and -1 means active in an
 	// unknown state (a marker without a valid step).
@@ -181,6 +182,7 @@ func (e *Engine) newEntry(s scenarios.Scenario) (entry, error) {
 	en := entry{scenario: s, targets: sweepTargets(e.vars), view: ScenarioView{
 		Name:     s.Name,
 		Title:    s.Title,
+		Summary:  s.Summary,
 		Evidence: s.Evidence,
 		Excludes: append([]string{}, s.Excludes...),
 	}}

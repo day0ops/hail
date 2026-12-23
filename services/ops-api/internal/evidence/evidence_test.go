@@ -339,8 +339,8 @@ func TestRebuilding(t *testing.T) {
 // in-progress trip of a simulated, non-guest rider is picked.
 func TestPickProbeTripSkipsGuestsAndDemoRiders(t *testing.T) {
 	a, _ := newAgg()
-	// PickProbeTrip skips trips older than maxTripAge by the wall clock.
-	now := time.Now()
+	now := t0
+	a.Trips.Now = func() time.Time { return now }
 	sim := simRiderPrefix + "000000000007"
 	request(t, a, "demo", "00000000-0000-0000-0001-000000000001", false, now)
 	request(t, a, "guest", sim, true, now)
@@ -355,6 +355,10 @@ func TestPickProbeTripSkipsGuestsAndDemoRiders(t *testing.T) {
 	advance(t, a, "sim", now, events.DriverAssigned, events.DriverArrived, events.TripStarted)
 	if id, ok := a.Trips.PickProbeTrip(); !ok || id != "sim" {
 		t.Fatalf("PickProbeTrip = %q, %v; want sim", id, ok)
+	}
+	now = t0.Add(maxTripAge + time.Second)
+	if id, ok := a.Trips.PickProbeTrip(); ok {
+		t.Fatalf("PickProbeTrip = %s, want none past maxTripAge", id)
 	}
 }
 

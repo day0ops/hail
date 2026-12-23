@@ -1,4 +1,5 @@
 title: Resilience
+summary: Break one replica, then retries
 evidence: matching
 excludes: [dispatch-mirror, fault-injection]
 steps:

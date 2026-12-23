@@ -25,6 +25,7 @@ var vars = scenarios.Vars{AppNamespace: "app", InfraNamespace: "infra", EgressNa
 // then a policy step in the infra namespace, excludes canary).
 var fixture = fstest.MapFS{
 	"canary/scenario.yaml": {Data: []byte(`title: Canary
+summary: Canary rollout
 evidence: quotes
 excludes: [chaos]
 steps:
@@ -36,6 +37,7 @@ steps:
 	"canary/route-20.yaml": {Data: []byte(route("20"))},
 	"canary/route-50.yaml": {Data: []byte(route("50"))},
 	"chaos/scenario.yaml": {Data: []byte(`title: Chaos
+summary: Break one replica
 evidence: matching
 excludes: [canary]
 steps:
@@ -210,6 +212,23 @@ func TestNextAppliesStepAndWritesMarker(t *testing.T) {
 	}
 	if _, err := e.Next(ctx, "canary"); !errors.Is(err, engine.ErrLastStep) {
 		t.Fatalf("third Next: got %v, want ErrLastStep", err)
+	}
+}
+
+// TestListIncludesSummary checks that List carries each scenario's summary
+// through to the view, for the presenter console's scenario cards.
+func TestListIncludesSummary(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(t)
+	views, err := e.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	want := map[string]string{"canary": "Canary rollout", "chaos": "Break one replica"}
+	for _, v := range views {
+		if v.Summary != want[v.Name] {
+			t.Fatalf("%s: summary = %q, want %q", v.Name, v.Summary, want[v.Name])
+		}
 	}
 }
 
@@ -717,6 +736,7 @@ func TestExclusiveWaitsForRunningStep(t *testing.T) {
 // exfil is denied.
 var lockFixture = fstest.MapFS{
 	"lock/scenario.yaml": {Data: []byte(`title: Lock
+summary: Lock egress
 evidence: egress
 steps:
   - label: Lock egress

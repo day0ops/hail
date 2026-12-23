@@ -67,6 +67,10 @@ func TestLoadRejectsFloodAction(t *testing.T) {
 	wantLoadError(t, "flood-action", `unknown action "flood-on"`)
 }
 
+func TestLoadRequiresSummary(t *testing.T) {
+	wantLoadError(t, "missing-summary", "summary")
+}
+
 func TestRenderSubstitutesVars(t *testing.T) {
 	list, err := loadCase(t, "valid")
 	if err != nil {

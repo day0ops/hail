@@ -204,7 +204,8 @@ func TestResetSequenceOrder(t *testing.T) {
 func TestResetFailureRestartsSimulators(t *testing.T) {
 	r := &recorder{fail: "purge OPS"}
 	res, err := newResetter(r, nil).Reset(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "purge-streams") {
+	var stepErr *reset.StepError
+	if !errors.As(err, &stepErr) || stepErr.Step != "purge-streams" {
 		t.Fatalf("Reset error = %v, want the purge-streams step named", err)
 	}
 	got := r.log()
@@ -217,6 +218,22 @@ func TestResetFailureRestartsSimulators(t *testing.T) {
 	}
 	if names := stepNames(res); !slices.Equal(names, []string{"revert-scenarios", "stop-simulators", "purge-streams", "start-simulators"}) {
 		t.Fatalf("steps = %v", names)
+	}
+}
+
+// TestResetNamesTheFailedStepWhenRecoveryFailsToo fails a step and then
+// the recovery start: the error still names the step that failed first.
+func TestResetNamesTheFailedStepWhenRecoveryFailsToo(t *testing.T) {
+	r := &recorder{hang: "purge OPS", fail: "scale driver-simulator 1"}
+	rs := newResetter(r, nil)
+	rs.Timeout = 50 * time.Millisecond
+	_, err := rs.Reset(context.Background())
+	var stepErr *reset.StepError
+	if !errors.As(err, &stepErr) || stepErr.Step != "purge-streams" {
+		t.Fatalf("Reset error = %v, want the purge-streams step named", err)
+	}
+	if !strings.Contains(err.Error(), "start-simulators") {
+		t.Fatalf("Reset error = %v, want the failed recovery reported", err)
 	}
 }
 
@@ -316,6 +333,7 @@ func TestResetIgnoresCallerCancellation(t *testing.T) {
 
 var fixture = fstest.MapFS{
 	"canary/scenario.yaml": {Data: []byte(`title: Canary
+summary: Canary rollout
 evidence: quotes
 steps:
   - label: "50%"

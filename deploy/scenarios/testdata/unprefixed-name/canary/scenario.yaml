@@ -1,4 +1,5 @@
 title: Canary
+summary: Canary rollout
 evidence: quotes
 steps:
   - label: "20%"

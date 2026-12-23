@@ -1,4 +1,5 @@
 title: Replay read model
+summary: Kill the query service and rebuild
 evidence: replay
 steps:
   - label: Kill query service

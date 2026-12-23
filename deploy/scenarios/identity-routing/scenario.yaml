@@ -1,4 +1,5 @@
 title: Identity routing
+summary: Beta riders get pricing v2
 evidence: quotesByTier
 excludes: [pricing-canary]
 steps:

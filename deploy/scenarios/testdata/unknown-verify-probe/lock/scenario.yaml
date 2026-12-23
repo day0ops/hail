@@ -1,4 +1,5 @@
 title: Lock
+summary: Lock egress
 evidence: probes
 steps:
   - label: Lock

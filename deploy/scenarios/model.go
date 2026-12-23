@@ -44,6 +44,7 @@ type Scenario struct {
 	// Name is the scenario's folder name.
 	Name     string
 	Title    string
+	Summary  string
 	Evidence string
 	Excludes []string
 	Steps    []Step
@@ -78,6 +79,7 @@ type Vars struct {
 // spec is the scenario.yaml document.
 type spec struct {
 	Title    string   `json:"title"`
+	Summary  string   `json:"summary"`
 	Evidence string   `json:"evidence"`
 	Excludes []string `json:"excludes,omitempty"`
 	Steps    []Step   `json:"steps"`
@@ -134,13 +136,14 @@ func loadOne(fsys fs.FS, name string) (Scenario, error) {
 	s := Scenario{
 		Name:     name,
 		Title:    sp.Title,
+		Summary:  sp.Summary,
 		Evidence: sp.Evidence,
 		Excludes: sp.Excludes,
 		Steps:    sp.Steps,
 		files:    map[string]string{},
 	}
-	if s.Title == "" || s.Evidence == "" {
-		return Scenario{}, errors.New("title and evidence are required")
+	if s.Title == "" || s.Summary == "" || s.Evidence == "" {
+		return Scenario{}, errors.New("title, summary and evidence are required")
 	}
 	if len(s.Steps) == 0 {
 		return Scenario{}, errors.New("at least one step is required")
