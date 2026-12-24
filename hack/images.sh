@@ -53,14 +53,13 @@ build_services() {
   )
 }
 
-# Loads a locally built image ($1, built by make target $2) into kind as
-# kind.local/hail-$3:$IMAGE_TAG.
+# Builds an image ($1) with make target $2 and loads it into kind as
+# kind.local/hail-$3:$IMAGE_TAG. The build cache makes this quick when the
+# image's sources have not changed.
 load_data_image() {
   local local_ref=$1 target=$2 name=$3 kind_ref=kind.local/hail-$3:$IMAGE_TAG
-  if ! "$CONTAINER_CLI" image inspect "$local_ref" >/dev/null 2>&1; then
-    echo "Building $local_ref (downloads the OSM extract)..."
-    make -C "$REPO_ROOT" "$target"
-  fi
+  echo "Building $local_ref..."
+  make -C "$REPO_ROOT" "$target" CONTAINER_CLI="$CONTAINER_CLI"
   # Retag so containerd sees the same name under docker and podman (podman
   # would otherwise store it as localhost/$local_ref).
   "$CONTAINER_CLI" tag "$local_ref" "$kind_ref"
