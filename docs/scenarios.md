@@ -25,7 +25,7 @@ The console greys out a blocked scenario and names the one blocking it.
 The [demo script](demo-script.md) has a full running order. In short:
 
 - Press **Reset** before you start. The preflight badge should then show no failures. It reports a failure while a scenario is active, which is expected.
-- Fault injection shows in 10 to 20 seconds if you book a ride yourself. On simulated trips alone it usually takes about a minute, and sometimes longer than 90 seconds.
+- Fault injection shows about 10 seconds after you book a ride yourself. Wait 10 seconds after the step before you book. On simulated trips alone it usually takes about a minute, and sometimes longer than 90 seconds.
 - Use separate browser profiles, or separate devices, for the presenter and a rider.
 - **Join the ride** shows the QR code. Guests need an address their phones can reach, so the laptop install on `localhost` only works for guests on the same machine.
 - **End session** resets the demo, deletes all guests and their rides, and changes the join code.

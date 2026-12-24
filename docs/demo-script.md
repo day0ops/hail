@@ -51,6 +51,8 @@ All of it takes about 35 minutes. The parts marked Keep take about 20. The scena
 
 ## 2. Zero-trust lock-down
 
+Start this at least a minute after a reset. The attacks need a trip in progress and a few events to steal.
+
 1. **Click Start.** This runs "Attack (open)".
    **Say:** "One pod in this cluster has been taken over. It asks for a rider's history, ends someone else's trip and reads events straight from the message broker."
    **The audience sees:** Three attacks under **Last attack**. The first two show `200` and the third shows how many events it read. **Live events** shows `PROBE OK` lines.
@@ -90,16 +92,16 @@ If the second attack shows `Error`, there may have been no trip in progress to a
 
 ## 5. Dispatch mirror
 
-1. **Click Start.** This runs "Shadow v2 matcher". Allow up to 90 seconds for all the numbers.
+1. **Click Start.** This runs "Shadow v2 matcher". Wait 10 seconds, then book a ride in the rider app. All the numbers show within about 10 seconds. Without a ride of your own they can take a few minutes.
    **Say:** "Every request to match a driver is now copied to a new matcher. Its answers are thrown away, so we can compare the two without risk to a ride."
    **The audience sees:** Under **v1 serves, v2 shadows**, the pickup time for v1 and v2 and the number of mirrored requests. Rides carry on as before.
 2. **Click Revert.**
 
 ## 6. Fault injection
 
-Book a ride yourself and the effect shows in 10 to 20 seconds. On simulated trips alone it usually takes about a minute, and sometimes longer than 90 seconds.
+Book a ride yourself and the effect shows about 10 seconds later. On simulated trips alone it usually takes about a minute, and sometimes longer than 90 seconds.
 
-1. **Click Start.** This runs "Inject 100% 503". Then book a ride in the rider app: choose a drop-off, press **See price**, then **Confirm ride**.
+1. **Click Start.** This runs "Inject 100% 503". Wait 10 seconds, because a ride booked sooner can still get a driver. Then book a ride in the rider app: choose a drop-off, press **See price**, then **Confirm ride**.
    **Say:** "Every call to the matching service now fails. The mesh returns the error, and the service itself is healthy."
    **The audience sees:** The rider app changes from "Finding your driver" to "Still searching" after 10 seconds. On the card, **Still searching** goes above 0 and turns red.
 2. **Click Next: Inject 12 s delay.**
