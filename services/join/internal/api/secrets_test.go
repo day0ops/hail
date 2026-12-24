@@ -116,7 +116,7 @@ func (k *leakyKeycloak) handler() http.Handler {
 }
 
 func (k *leakyKeycloak) tokens(id string) map[string]any {
-	payload, _ := json.Marshal(map[string]string{"sub": id, "name": "Guest 7F3A", "tier": "standard"})
+	payload, _ := json.Marshal(map[string]string{"sub": id, "tier": "standard"})
 	return map[string]any{
 		"access_token":       k.remember("e30." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"),
 		"refresh_token":      k.remember("refresh-token-for-" + id),

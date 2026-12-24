@@ -102,7 +102,7 @@ func (f *fakeKeycloak) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"access_token":       jwt(map[string]any{"sub": "u-1", "name": "Guest 7F3A", "tier": "beta", "guest": "true"}),
+			"access_token":       jwt(map[string]any{"sub": "u-1", "tier": "beta", "guest": "true"}),
 			"refresh_token":      "refresh-1",
 			"expires_in":         300,
 			"refresh_expires_in": 36000,
@@ -212,8 +212,8 @@ func TestPasswordGrantUsesJoinClient(t *testing.T) {
 	if tok.RefreshToken != "refresh-1" || tok.ExpiresIn != 300 || tok.RefreshExpiresIn != 36000 {
 		t.Fatalf("unexpected tokens: expires %d/%d", tok.ExpiresIn, tok.RefreshExpiresIn)
 	}
-	if tok.Subject != "u-1" || tok.Name != "Guest 7F3A" || tok.Tier != "beta" {
-		t.Fatalf("claims = %q %q %q", tok.Subject, tok.Name, tok.Tier)
+	if tok.Subject != "u-1" || tok.Tier != "beta" {
+		t.Fatalf("claims = %q %q", tok.Subject, tok.Tier)
 	}
 }
 

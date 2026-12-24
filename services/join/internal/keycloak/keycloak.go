@@ -58,7 +58,6 @@ type NewUser struct {
 	Username        string              `json:"username"`
 	Enabled         bool                `json:"enabled"`
 	FirstName       string              `json:"firstName"`
-	LastName        string              `json:"lastName"`
 	Email           string              `json:"email"`
 	EmailVerified   bool                `json:"emailVerified"`
 	RequiredActions []string            `json:"requiredActions"`
@@ -81,7 +80,6 @@ type Tokens struct {
 	ExpiresIn        int
 	RefreshExpiresIn int
 	Subject          string
-	Name             string
 	Tier             string
 }
 
@@ -154,14 +152,12 @@ func (c *Client) userTokens(ctx context.Context, form url.Values) (Tokens, error
 		ExpiresIn:        tok.ExpiresIn,
 		RefreshExpiresIn: tok.RefreshExpiresIn,
 		Subject:          claims.Sub,
-		Name:             claims.Name,
 		Tier:             claims.Tier,
 	}, nil
 }
 
 type claims struct {
 	Sub  string `json:"sub"`
-	Name string `json:"name"`
 	Tier string `json:"tier"`
 }
 

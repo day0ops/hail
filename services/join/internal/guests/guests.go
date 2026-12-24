@@ -178,11 +178,11 @@ func (s *Service) create(ctx context.Context, u keycloak.NewUser) (string, error
 	return s.Keycloak.CreateUser(ctx, u)
 }
 
-// newGuest builds a ready-to-sign-in guest with a random username, display
-// name suffix, tier (about a third beta) and 32-byte password.
+// newGuest builds a ready-to-sign-in guest with a random username, tier
+// (about a third beta) and 32-byte password.
 func (s *Service) newGuest() (keycloak.NewUser, error) {
 	src := s.rand()
-	buf := make([]byte, 4+2+passwordBytes)
+	buf := make([]byte, 4+passwordBytes)
 	if _, err := io.ReadFull(src, buf); err != nil {
 		return keycloak.NewUser{}, fmt.Errorf("guests: read random: %w", err)
 	}
@@ -199,14 +199,13 @@ func (s *Service) newGuest() (keycloak.NewUser, error) {
 		Username:        username,
 		Enabled:         true,
 		FirstName:       "Guest",
-		LastName:        strings.ToUpper(hex.EncodeToString(buf[4:6])),
 		Email:           username + "@" + emailDomain,
 		EmailVerified:   true,
 		RequiredActions: []string{},
 		Attributes:      map[string][]string{"guest": {"true"}, "tier": {tier}},
 		Credentials: []keycloak.Credential{{
 			Type:  "password",
-			Value: base64.RawURLEncoding.EncodeToString(buf[6:]),
+			Value: base64.RawURLEncoding.EncodeToString(buf[4:]),
 		}},
 	}, nil
 }
@@ -325,13 +324,19 @@ func (s *Service) RunJanitor(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// displayName names a guest after its rider ID, which is all the ops console
+// knows a guest by, so both show the same name.
+func displayName(id string) string {
+	return "Guest " + strings.ToUpper(id[:min(4, len(id))])
+}
+
 func toAPI(t keycloak.Tokens) api.GuestTokens {
 	return api.GuestTokens{
 		AccessToken:      t.AccessToken,
 		RefreshToken:     t.RefreshToken,
 		ExpiresIn:        t.ExpiresIn,
 		RefreshExpiresIn: t.RefreshExpiresIn,
-		Guest:            api.Guest{ID: t.Subject, Name: t.Name, Tier: t.Tier},
+		Guest:            api.Guest{ID: t.Subject, Name: displayName(t.Subject), Tier: t.Tier},
 	}
 }
 

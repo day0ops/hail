@@ -120,7 +120,6 @@ func (f *fakeKeycloak) tokens(id string) keycloak.Tokens {
 		ExpiresIn:        300,
 		RefreshExpiresIn: 36000,
 		Subject:          id,
-		Name:             u.rep.FirstName + " " + u.rep.LastName,
 		Tier:             u.rep.Attributes["tier"][0],
 	}
 }
@@ -259,8 +258,8 @@ func TestJoinCreatesGuestAndSignsIn(t *testing.T) {
 	if !regexp.MustCompile(`^guest-[0-9a-f]{8}$`).MatchString(u.Username) {
 		t.Errorf("username %q", u.Username)
 	}
-	if u.FirstName != "Guest" || !regexp.MustCompile(`^[0-9A-F]{4}$`).MatchString(u.LastName) {
-		t.Errorf("name %q %q", u.FirstName, u.LastName)
+	if u.FirstName != "Guest" {
+		t.Errorf("first name %q", u.FirstName)
 	}
 	if u.Email != u.Username+"@guests.hail.invalid" || !u.EmailVerified {
 		t.Errorf("email %q verified=%v", u.Email, u.EmailVerified)
@@ -291,7 +290,7 @@ func TestJoinCreatesGuestAndSignsIn(t *testing.T) {
 	if got.AccessToken != "access-"+id || got.RefreshToken != "refresh-"+id || got.ExpiresIn != 300 || got.RefreshExpiresIn != 36000 {
 		t.Errorf("tokens for %s not returned", id)
 	}
-	if got.Guest.ID != id || got.Guest.Name != "Guest "+u.LastName || got.Guest.Tier != u.Attributes["tier"][0] {
+	if got.Guest.ID != id || got.Guest.Name != "Guest ID-1" || got.Guest.Tier != u.Attributes["tier"][0] {
 		t.Errorf("guest %+v", got.Guest)
 	}
 }

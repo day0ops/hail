@@ -10,8 +10,9 @@ type RefreshRequest struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
-// Guest identifies a guest rider. Name is the display name ("Guest 7F3A")
-// and Tier is "standard" or "beta".
+// Guest identifies a guest rider. Name is the display name, "Guest "
+// and the first four characters of ID in upper case ("Guest 7F3A"). Tier is
+// "standard" or "beta".
 type Guest struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
