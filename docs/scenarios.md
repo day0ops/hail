@@ -1,6 +1,6 @@
 # Scenarios
 
-A presenter starts scenarios from the console at `/ops`. Each step applies the YAML shown on its card, and **Revert** removes it. **Reset** reverts every scenario at once.
+A presenter starts scenarios from the console at `/ops`. A step either applies YAML, which its card then shows, or runs an action such as an attack. **Revert** undoes the scenario. **Reset** reverts every scenario at once.
 
 | Scenario | Steps | How it works |
 |---|---|---|

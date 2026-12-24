@@ -55,9 +55,10 @@ Everything is served from one address.
 | `/` | `web` | Public |
 | `/auth/*` | Keycloak | Public |
 | `/tiles/*` | `tiles` | Public |
-| `/api/join/*` | `join` | Needs a valid join code |
+| `/api/join/*`, except the two below | `join` | Needs a valid join code |
+| `/api/join/me` | `join` | Signed-in riders |
 | `/api/trips/*`, `/api/query/*`, `/api/history/*`, `/api/places/*`, `/api/route/*` | The matching service | Signed-in riders |
-| `/api/ops/*`, `/api/query/ops/*` | `ops-api`, `query-service` | Presenters only |
+| `/api/join/code`, `/api/ops/*`, `/api/query/ops/*` | `join`, `ops-api`, `query-service` | Presenters only |
 
 ## Mesh findings
 

@@ -15,7 +15,7 @@
 
 Hail runs a small ride-hailing company in real time. Simulated riders book trips, drivers follow real San Francisco streets to pick them up, and people in the audience can join from their own phones by scanning a QR code.
 
-The presenter console shows the whole city live and runs the scenarios. Each one applies real mesh policy or breaks something on purpose, shows the YAML it applied, and shows the effect as it happens. The application code has no retries, mTLS or caller checks between services: the mesh does all of it.
+The presenter console shows the whole city live and runs the scenarios. Each one applies real mesh policy or breaks something on purpose, shows the YAML it applied, and shows the effect as it happens. Calls between services have no retries, mTLS or caller checks in the code: the mesh does all of it.
 
 ![The presenter console during a pricing canary](docs/images/console.png)
 
@@ -47,7 +47,7 @@ make images   # build the images and load them into a kind cluster
 make up       # install the mesh, the gateway and Hail
 ```
 
-To install a published release without building anything, run `HAIL_VERSION=v0.1.0 make up` instead of both.
+To install a published release without building anything, run `HAIL_VERSION=v0.1.0 make up` instead of both. That does not need Go or Node.js.
 
 `make up` prints the demo logins when it finishes. Then open:
 
@@ -63,6 +63,16 @@ To install a published release without building anything, run `HAIL_VERSION=v0.1
 
 > [!WARNING]
 > Hail is a demo. The laptop install uses fixed, public passwords, so don't expose it to a network you don't trust.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `make up` stops with "no kind.local images" or "Images are older than the source" | Run `make images`, then `make up`. |
+| `make up` or `make images` says the cluster uses another node image, or `make up` says it does not publish a host port | The cluster is from an older version. Run `make down && make images && make up`. |
+| kind can't create the cluster because a port is in use | Free ports 8080, 8081 and 8082 on your computer. |
+| `/ops` says "Presenter access only" | You are signed in as a rider. Press **Go to Ride** and log out from the account menu, or open the console in another browser profile. |
+| The console says "Preflight: 1 failing" | Click it to see the check. `scenarios-reverted` means a scenario is still on, so revert it or press **Reset**. |
 
 ## Documentation
 
