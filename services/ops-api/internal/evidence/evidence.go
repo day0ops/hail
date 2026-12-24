@@ -165,9 +165,13 @@ type Egress struct {
 	Exfil             *api.ProbeResult `json:"exfil"`
 }
 
+// rebuildingHold keeps Rebuilding true after a replay. A rebuild can end
+// between two polls of the pods, or of the console, which polls every second.
+const rebuildingHold = 2 * time.Second
+
 // Replay is the replay evidence. Rebuilding is true while any
-// query-service pod is not ready; LastReplay is the most recent replica's
-// replay.
+// query-service pod is not ready and for rebuildingHold after a replay;
+// LastReplay is the most recent replica's replay.
 type Replay struct {
 	Rebuilding *bool        `json:"rebuilding"`
 	LastReplay *ReplayEvent `json:"lastReplay"`
@@ -380,6 +384,10 @@ func (a *Aggregator) Snapshot(now time.Time) View {
 		v.Scenarios.Probes[k] = p
 	}
 	v.Scenarios.Replay = Replay{Rebuilding: a.rebuilding, LastReplay: a.lastReplay}
+	if a.lastReplay != nil && now.Sub(a.lastReplay.At) < rebuildingHold {
+		held := true
+		v.Scenarios.Replay.Rebuilding = &held
+	}
 	return v
 }
 

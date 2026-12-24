@@ -335,6 +335,24 @@ func TestRebuilding(t *testing.T) {
 	}
 }
 
+// TestRebuildingHeldAfterReplay checks that a rebuild no poll of the pods saw
+// still shows for rebuildingHold after its replay, and no longer.
+func TestRebuildingHeldAfterReplay(t *testing.T) {
+	a, _ := newAgg()
+	ready := false
+	a.setRebuilding(&ready)
+	a.replay(ReplayEvent{Replayed: 3, Total: 3, Pod: "query-service-a", At: t0})
+	for _, c := range []struct {
+		after time.Duration
+		want  bool
+	}{{0, true}, {rebuildingHold - time.Millisecond, true}, {rebuildingHold, false}} {
+		got := a.Snapshot(t0.Add(c.after)).Scenarios.Replay.Rebuilding
+		if got == nil || *got != c.want {
+			t.Errorf("%s after the replay: rebuilding = %v, want %v", c.after, got, c.want)
+		}
+	}
+}
+
 // TestPickProbeTripSkipsGuestsAndDemoRiders checks that only an
 // in-progress trip of a simulated, non-guest rider is picked.
 func TestPickProbeTripSkipsGuestsAndDemoRiders(t *testing.T) {
