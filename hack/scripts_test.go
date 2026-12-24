@@ -152,3 +152,15 @@ func TestBrowserTarget(t *testing.T) {
 		t.Error("output contains the password")
 	}
 }
+
+func TestChartVersion(t *testing.T) {
+	for tag, want := range map[string]string{
+		"v0.1.0":           "0.1.0",
+		"sha-b671704de539": "0.0.0-sha-b671704de539",
+	} {
+		out, _, err := run(t, nil, "bash", "-c", `source hack/lib.sh && chart_version "$1"`, "bash", tag)
+		if got := strings.TrimSpace(out); err != nil || got != want {
+			t.Errorf("chart_version %s = %q, %v; want %q", tag, got, err, want)
+		}
+	}
+}

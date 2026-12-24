@@ -147,6 +147,17 @@ require_local_images() {
   fi
 }
 
+# chart_version TAG
+# Prints the version of the published chart for image tag TAG. Chart versions
+# must be semver. Main builds are 0.0.0 pre-releases, which sort below every
+# release.
+chart_version() {
+  case "$1" in
+    v*) echo "${1#v}" ;;
+    *) echo "0.0.0-$1" ;;
+  esac
+}
+
 # check_realm_claim KEYCLOAK_URL USER PASSWORD CLAIM
 # Fails unless a hail-e2e direct-grant token for USER carries CLAIM. Keycloak
 # imports the realm only when it does not exist, so an upgraded cluster keeps

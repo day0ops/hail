@@ -40,6 +40,7 @@ After a code change, run `make images && make up`. `make up` stops if the images
 |---|---|---|
 | `CLUSTER_NAME` | `hail` | Name of the kind cluster. |
 | `KIND_EXPERIMENTAL_PROVIDER` | detected | Set to `podman` to force Podman. |
+| `HAIL_VERSION` | none | Published version for `make up` to install, such as `v0.1.0`, instead of the images from `make images`. |
 | `SEED_TIME_ZONE` | the computer's time zone | Time zone for the sample ride history. |
 
 ### Another cluster

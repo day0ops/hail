@@ -11,12 +11,9 @@ TAG="${1:?usage: publish-chart.sh <tag>}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Chart versions must be semver. Main builds are 0.0.0 pre-releases, which
-# sort below every release.
-case "$TAG" in
-  v*) version="${TAG#v}" ;;
-  *) version="0.0.0-$TAG" ;;
-esac
+# shellcheck source=hack/lib.sh
+source "$REPO_ROOT/hack/lib.sh"
+version="$(chart_version "$TAG")"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
