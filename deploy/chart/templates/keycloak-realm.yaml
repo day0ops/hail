@@ -117,7 +117,7 @@ variables in these fields (verified against the 26.8.2 image), so the
 Keycloak Deployment's render-realm initContainer fills them in before
 Keycloak reads the file. The real values never appear in this ConfigMap. */}}
 {{- $clients := list
-  (dict
+  (merge (include "hail.webClientSettings" . | fromJson) (dict
     "clientId" "hail-web"
     "enabled" true
     "protocol" "openid-connect"
@@ -125,11 +125,9 @@ Keycloak reads the file. The real values never appear in this ConfigMap. */}}
     "standardFlowEnabled" true
     "directAccessGrantsEnabled" false
     "serviceAccountsEnabled" false
-    "redirectUris" (list (printf "%s/*" .Values.keycloak.publicURL))
-    "webOrigins" (list .Values.keycloak.publicURL)
     "attributes" (dict "pkce.code.challenge.method" "S256")
     "protocolMappers" $riderClaimMappers
-  )
+  ))
   (dict
     "clientId" "hail-sim"
     "enabled" true
@@ -288,11 +286,9 @@ Keycloak has no such thing. */}}
   "unmanagedAttributePolicy" "ADMIN_EDIT"
 }}
 
-{{- $realm := dict
+{{- $realm := merge (include "hail.realmSettings" . | fromJson) (dict
   "realm" "hail"
   "enabled" true
-  "displayName" "Hail"
-  "loginTheme" "hail"
   "sslRequired" "none"
   "registrationEmailAsUsername" false
   "accessTokenLifespan" 3600
@@ -321,7 +317,7 @@ Keycloak has no such thing. */}}
       )
     )
   )
-}}
+) }}
 ---
 apiVersion: v1
 kind: Secret

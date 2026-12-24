@@ -1,0 +1,95 @@
+{{- $ns := .Values.namespaces.infra }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak-reconcile
+  namespace: {{ $ns }}
+  labels:
+    app: keycloak-reconcile
+    app.kubernetes.io/part-of: hail
+---
+# Keycloak imports the realm only once, so an upgrade applies the settings
+# that follow the chart's values here. Users, guests and other clients are
+# never touched.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-reconcile
+  namespace: {{ $ns }}
+  labels:
+    app: keycloak-reconcile
+    app.kubernetes.io/part-of: hail
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    # Helm 4 prints the log of a failed Job; older versions ignore this.
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  # The script retries by itself. Both limits stay under helm's default
+  # 5m timeout, so the Job reports the error instead of helm timing out.
+  backoffLimit: 0
+  activeDeadlineSeconds: 270
+  template:
+    metadata:
+      labels:
+        app: keycloak-reconcile
+        app.kubernetes.io/part-of: hail
+    spec:
+      serviceAccountName: keycloak-reconcile
+      restartPolicy: Never
+      containers:
+        - name: reconcile
+          image: {{ .Values.keycloak.image }}
+          env:
+            - name: KEYCLOAK_URL
+              value: "http://keycloak.{{ $ns }}:8080{{ .Values.keycloak.relativePath }}"
+            - name: ADMIN_USERNAME
+              value: {{ .Values.keycloak.adminUsername | quote }}
+            # kcadm.sh reads the password from this variable.
+            - name: KC_CLI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-credentials
+                  key: KEYCLOAK_ADMIN_PASSWORD
+            - name: REALM_SETTINGS
+              value: {{ include "hail.realmSettings" . | quote }}
+            - name: WEB_CLIENT_SETTINGS
+              value: {{ include "hail.webClientSettings" . | quote }}
+          command:
+            - bash
+            - -c
+            - |
+              kcadm() { /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config; }
+
+              # One attempt. Its output is only kcadm.sh's messages, never a credential.
+              reconcile() {
+                local id
+                kcadm config credentials --server "$KEYCLOAK_URL" --realm master --user "$ADMIN_USERNAME" || return
+                id="$(kcadm get clients -r hail -q clientId=hail-web --fields id --format csv --noquotes)" || return
+                [[ -n "$id" ]] || { echo "realm hail has no client hail-web"; return 1; }
+                kcadm update realms/hail --merge --file - <<<"$REALM_SETTINGS" || return
+                kcadm update "clients/$id" -r hail --merge --file - <<<"$WEB_CLIENT_SETTINGS"
+              }
+
+              # Keycloak may still be starting or rolling over.
+              last=""
+              until out="$(reconcile 2>&1)"; do
+                [[ "$out" == "$last" ]] || echo "keycloak-reconcile: $out" >&2
+                last="$out"
+                if [[ "$out" == *invalid_grant* ]]; then
+                  echo "ERROR: Keycloak refused the admin password in Secret {{ $ns }}/keycloak-credentials, so the hail realm was not updated." >&2
+                  exit 1
+                fi
+                if ((SECONDS > 180)); then
+                  echo "ERROR: could not update the hail realm within 3 minutes; the last error is above." >&2
+                  exit 1
+                fi
+                sleep 5
+              done
+              echo "The hail realm matches the chart."
+          resources:
+            requests:
+              cpu: 20m
+              memory: 128Mi
+            limits:
+              memory: 512Mi

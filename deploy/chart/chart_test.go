@@ -883,3 +883,113 @@ func TestUpgradeRefusesStaleRealm(t *testing.T) {
 		})
 	}
 }
+
+type hookJob struct {
+	Metadata struct {
+		Name        string            `json:"name"`
+		Namespace   string            `json:"namespace"`
+		Annotations map[string]string `json:"annotations"`
+	} `json:"metadata"`
+	Spec struct {
+		Template struct {
+			Spec struct {
+				ServiceAccountName string `json:"serviceAccountName"`
+				Containers         []struct {
+					Command []string `json:"command"`
+					Env     []struct {
+						Name      string `json:"name"`
+						Value     string `json:"value"`
+						ValueFrom struct {
+							SecretKeyRef struct {
+								Name string `json:"name"`
+								Key  string `json:"key"`
+							} `json:"secretKeyRef"`
+						} `json:"valueFrom"`
+					} `json:"env"`
+				} `json:"containers"`
+			} `json:"spec"`
+		} `json:"template"`
+	} `json:"spec"`
+}
+
+// reconcileJob returns the upgrade hook that updates the realm.
+func reconcileJob(t *testing.T, manifests []byte) hookJob {
+	t.Helper()
+	jobs := ofKind[hookJob](t, manifests, "Job")
+	i := slices.IndexFunc(jobs, func(j hookJob) bool { return j.Metadata.Name == "keycloak-reconcile" })
+	if i < 0 {
+		t.Fatal("no keycloak-reconcile Job rendered")
+	}
+	return jobs[i]
+}
+
+// TestRealmReconcileJob checks the upgrade hook sets what the realm import
+// sets, and only the realm settings and the hail-web fields that follow the
+// chart.
+func TestRealmReconcileJob(t *testing.T) {
+	const publicURL = "https://hail.example.com"
+	manifests := render(t, "--set", "keycloak.publicURL="+publicURL)
+	job := reconcileJob(t, manifests)
+	if hook := job.Metadata.Annotations["helm.sh/hook"]; hook != "post-upgrade" {
+		t.Errorf("hook %q, want post-upgrade", hook)
+	}
+	container := job.Spec.Template.Spec.Containers[0]
+	env := map[string]string{}
+	passwordFromSecret := false
+	for _, e := range container.Env {
+		env[e.Name] = e.Value
+		ref := e.ValueFrom.SecretKeyRef
+		if e.Name == "KC_CLI_PASSWORD" && ref.Name == "keycloak-credentials" && ref.Key == "KEYCLOAK_ADMIN_PASSWORD" {
+			passwordFromSecret = true
+		}
+	}
+	if !passwordFromSecret || strings.Contains(strings.Join(container.Command, " "), "--password") {
+		t.Error("the admin password must reach kcadm.sh only through KC_CLI_PASSWORD, from the Secret")
+	}
+
+	decode := func(what, text string) map[string]any {
+		t.Helper()
+		var v map[string]any
+		if err := json.Unmarshal([]byte(text), &v); err != nil {
+			t.Fatalf("decode %s: %v", what, err)
+		}
+		return v
+	}
+	realm := decode("the realm import", realmJSON(t, manifests))
+	webClient := map[string]any{}
+	for _, c := range realm["clients"].([]any) {
+		if c := c.(map[string]any); c["clientId"] == "hail-web" {
+			webClient = c
+		}
+	}
+	for _, c := range []struct {
+		name           string
+		imported, want map[string]any
+	}{
+		{"REALM_SETTINGS", realm, map[string]any{"displayName": "Hail", "loginTheme": "hail"}},
+		{"WEB_CLIENT_SETTINGS", webClient, map[string]any{"redirectUris": []any{publicURL + "/*"}, "webOrigins": []any{publicURL}}},
+	} {
+		if got := decode(c.name, env[c.name]); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s = %v, want %v", c.name, got, c.want)
+		}
+		for key, value := range c.want {
+			if !reflect.DeepEqual(c.imported[key], value) {
+				t.Errorf("the realm import has %s %v, want %v", key, c.imported[key], value)
+			}
+		}
+	}
+}
+
+// TestZeroTrustAdmitsReconcileJob checks an upgrade still reaches Keycloak
+// while the zero-trust scenario is applied.
+func TestZeroTrustAdmitsReconcileJob(t *testing.T) {
+	job := reconcileJob(t, render(t))
+	policy, err := os.ReadFile("../scenarios/zero-trust/keycloak.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := "{{ .TrustDomain }}/ns/{{ .InfraNamespace }}/sa/" + job.Spec.Template.Spec.ServiceAccountName + "\n"
+	if job.Metadata.Namespace != "rideshare-infra" || !bytes.Contains(policy, []byte(principal)) {
+		t.Errorf("zero-trust does not admit %q to Keycloak", strings.TrimSpace(principal))
+	}
+}
