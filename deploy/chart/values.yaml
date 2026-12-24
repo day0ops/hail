@@ -36,6 +36,14 @@ gateway:
     # cert-manager ClusterIssuer; empty means the Secret is supplied by hand.
     clusterIssuer: ""
 
+# Where the ingress sends its spans, over OTLP gRPC. The chart adds the
+# ReferenceGrant in that namespace, which must already exist.
+tracing:
+  backend:
+    name: jaeger
+    namespace: observability
+    port: 4317
+
 # The platform's Prometheus server (hack/up.sh installs it). L4 policies,
 # including the zero-trust scenario's (ops-api passes it to scenario
 # manifests), admit its identity, namespace and serviceAccount, on the
@@ -46,9 +54,14 @@ prometheus:
   # Also selects the server for the external namespace's NetworkPolicy,
   # which can't match mesh identities.
   namespace: observability
+  # Maps merge with these defaults: set a key to null to drop it.
   podLabels:
     app.kubernetes.io/name: prometheus
-    app.kubernetes.io/component: server
+  # For a Prometheus that ignores the prometheus.io annotations. Needs the
+  # Prometheus Operator CRDs.
+  podMonitor:
+    enabled: false
+    interval: 10s
 
 # Shared by every service that signs or verifies quotes (trip-service).
 # Empty generates 48 random characters on first install and keeps them on
@@ -335,7 +348,7 @@ services:
       EGRESS_NAMESPACE: "{{ .Values.namespaces.egress }}"
       EXTERNAL_NAMESPACE: "{{ .Values.namespaces.external }}"
       PUBLIC_URL: "{{ .Values.keycloak.publicURL }}"
-      PROMETHEUS_URL: "{{ .Values.prometheus.url }}"
+      PROMETHEUS_URL: '{{ required "prometheus.url is required: ops-api reads its evidence from it" .Values.prometheus.url }}'
       PROMETHEUS_PRINCIPAL: '{{ include "hail.prometheusPrincipal" . }}'
       MESH_TRUST_DOMAIN: "{{ .Values.mesh.trustDomain }}"
       JOIN_ADMIN_URL: "http://join.{{ .Release.Namespace }}:9090"

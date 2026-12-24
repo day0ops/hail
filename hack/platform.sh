@@ -290,23 +290,6 @@ spec:
       targetPort: query-http
       nodePort: 30082
 ---
-# Lets the chart's ingress-tracing ListenerPolicy in "rideshare" reach this
-# cross-namespace Service; a ReferenceGrant lives in the target's namespace.
-apiVersion: gateway.networking.k8s.io/v1beta1
-kind: ReferenceGrant
-metadata:
-  name: allow-rideshare-tracing
-  namespace: observability
-spec:
-  from:
-    - group: gateway.kgateway.dev
-      kind: ListenerPolicy
-      namespace: rideshare
-  to:
-    - group: ""
-      kind: Service
-      name: jaeger
----
 # Mesh-wide: every waypoint picks this up via the otel-tracing
 # extensionProvider install_istio_ambient already configured, so east-west
 # and ingress-through-waypoint hops both get a span.

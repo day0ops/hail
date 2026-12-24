@@ -1,0 +1,29 @@
+{{- if .Values.prometheus.podMonitor.enabled }}
+# Hail's own pods only: the platform already scrapes the waypoints and the
+# ingress, and a second scrape would double the console's 4xx and 5xx counts.
+# Gateway pods carry part-of too, but none has a port named metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: hail
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+      - {{ .Values.namespaces.external }}
+      - {{ .Values.namespaces.rogue }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: hail
+  podTargetLabels: [app, version]
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.prometheus.podMonitor.interval }}
+      # matching_pickup_eta_seconds sets its own version label. Keep it, as
+      # the annotation scrape does, instead of renaming it exported_version.
+      honorLabels: true
+{{- end }}

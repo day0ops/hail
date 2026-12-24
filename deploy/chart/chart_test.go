@@ -993,3 +993,251 @@ func TestZeroTrustAdmitsReconcileJob(t *testing.T) {
 		t.Errorf("zero-trust does not admit %q to Keycloak", strings.TrimSpace(principal))
 	}
 }
+
+type tracingPolicy struct {
+	Spec struct {
+		Default struct {
+			HTTPSettings struct {
+				Tracing struct {
+					Provider struct {
+						OpenTelemetry struct {
+							GRPCService struct {
+								BackendRef backendRef `json:"backendRef"`
+							} `json:"grpcService"`
+						} `json:"openTelemetry"`
+					} `json:"provider"`
+				} `json:"tracing"`
+			} `json:"httpSettings"`
+		} `json:"default"`
+	} `json:"spec"`
+}
+
+type backendRef struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	Port      int    `json:"port"`
+}
+
+type grantSubject struct {
+	Group     string `json:"group"`
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+}
+
+type referenceGrant struct {
+	Metadata struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Spec struct {
+		From []grantSubject `json:"from"`
+		To   []grantSubject `json:"to"`
+	} `json:"spec"`
+}
+
+// TestTracingBackend checks the ingress sends spans to the configured
+// backend and that a ReferenceGrant in its namespace allows it.
+func TestTracingBackend(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want backendRef
+	}{
+		{nil, backendRef{Name: "jaeger", Namespace: "observability", Port: 4317}},
+		{
+			[]string{"--set", "tracing.backend.name=opentelemetry-collector-traces", "--set", "tracing.backend.namespace=telemetry"},
+			backendRef{Name: "opentelemetry-collector-traces", Namespace: "telemetry", Port: 4317},
+		},
+	} {
+		out := render(t, c.args...)
+		policies := ofKind[tracingPolicy](t, out, "ListenerPolicy")
+		if len(policies) != 1 {
+			t.Fatalf("%d ListenerPolicies rendered, want 1", len(policies))
+		}
+		if got := policies[0].Spec.Default.HTTPSettings.Tracing.Provider.OpenTelemetry.GRPCService.BackendRef; got != c.want {
+			t.Errorf("tracing backend %+v, want %+v", got, c.want)
+		}
+		grants := ofKind[referenceGrant](t, out, "ReferenceGrant")
+		i := slices.IndexFunc(grants, func(g referenceGrant) bool { return g.Metadata.Name == "allow-hail-tracing" })
+		if i < 0 {
+			t.Fatal("no ReferenceGrant allow-hail-tracing rendered")
+		}
+		g := grants[i]
+		if g.Metadata.Namespace != c.want.Namespace {
+			t.Errorf("allow-hail-tracing in namespace %q, want %q", g.Metadata.Namespace, c.want.Namespace)
+		}
+		from := []grantSubject{{Group: "gateway.kgateway.dev", Kind: "ListenerPolicy", Namespace: "rideshare"}}
+		to := []grantSubject{{Kind: "Service", Name: c.want.Name}}
+		if !slices.Equal(g.Spec.From, from) || !slices.Equal(g.Spec.To, to) {
+			t.Errorf("ReferenceGrant from %+v to %+v, want from %+v to %+v", g.Spec.From, g.Spec.To, from, to)
+		}
+	}
+}
+
+type podMonitor struct {
+	Metadata struct {
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Spec struct {
+		NamespaceSelector struct {
+			MatchNames []string `json:"matchNames"`
+		} `json:"namespaceSelector"`
+		Selector struct {
+			MatchLabels map[string]string `json:"matchLabels"`
+		} `json:"selector"`
+		PodTargetLabels     []string `json:"podTargetLabels"`
+		PodMetricsEndpoints []struct {
+			Port        string `json:"port"`
+			Path        string `json:"path"`
+			Interval    string `json:"interval"`
+			HonorLabels bool   `json:"honorLabels"`
+		} `json:"podMetricsEndpoints"`
+	} `json:"spec"`
+}
+
+type deployment struct {
+	Metadata struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Spec struct {
+		Template struct {
+			Metadata struct {
+				Labels      map[string]string `json:"labels"`
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+			Spec struct {
+				Containers []struct {
+					Ports []struct {
+						Name          string `json:"name"`
+						ContainerPort int    `json:"containerPort"`
+					} `json:"ports"`
+				} `json:"containers"`
+			} `json:"spec"`
+		} `json:"template"`
+	} `json:"spec"`
+}
+
+// TestPodMonitor checks the PodMonitor scrapes exactly the pods the laptop's
+// Prometheus finds by annotation, and keeps the app's own labels as it does.
+func TestPodMonitor(t *testing.T) {
+	if n := len(ofKind[podMonitor](t, render(t), "PodMonitor")); n != 0 {
+		t.Errorf("%d PodMonitors rendered by default, want none", n)
+	}
+	out := render(t, "--set", "prometheus.podMonitor.enabled=true")
+	monitors := ofKind[podMonitor](t, out, "PodMonitor")
+	if len(monitors) != 1 {
+		t.Fatalf("%d PodMonitors rendered, want 1", len(monitors))
+	}
+	m := monitors[0]
+	if m.Metadata.Namespace != "rideshare" {
+		t.Errorf("namespace %q, want rideshare", m.Metadata.Namespace)
+	}
+	namespaces := m.Spec.NamespaceSelector.MatchNames
+	if want := []string{"rideshare", "external", "rogue"}; !slices.Equal(namespaces, want) {
+		t.Errorf("namespaces %v, want %v", namespaces, want)
+	}
+	if want := []string{"app", "version"}; !slices.Equal(m.Spec.PodTargetLabels, want) {
+		t.Errorf("podTargetLabels %v, want %v", m.Spec.PodTargetLabels, want)
+	}
+	if len(m.Spec.PodMetricsEndpoints) != 1 {
+		t.Fatalf("%d endpoints, want 1", len(m.Spec.PodMetricsEndpoints))
+	}
+	e := m.Spec.PodMetricsEndpoints[0]
+	if e.Port != "metrics" || e.Path != "/metrics" || e.Interval != "10s" || !e.HonorLabels {
+		t.Errorf("endpoint %+v, want port metrics, path /metrics, interval 10s, honorLabels", e)
+	}
+
+	scraped := 0
+	for _, d := range ofKind[deployment](t, out, "Deployment") {
+		pod := d.Spec.Template
+		selected := slices.Contains(namespaces, d.Metadata.Namespace)
+		for k, v := range m.Spec.Selector.MatchLabels {
+			selected = selected && pod.Metadata.Labels[k] == v
+		}
+		port := 0
+		for _, c := range pod.Spec.Containers {
+			for _, p := range c.Ports {
+				if p.Name == e.Port {
+					port = p.ContainerPort
+				}
+			}
+		}
+		annotated := pod.Metadata.Annotations["prometheus.io/port"] == "9102"
+		if got := selected && port == 9102; got != annotated {
+			t.Errorf("Deployment %s/%s: scraped by PodMonitor %t, by annotation %t", d.Metadata.Namespace, d.Metadata.Name, got, annotated)
+		}
+		if annotated {
+			scraped++
+		}
+	}
+	if scraped == 0 {
+		t.Fatal("no annotated Deployment rendered; the check would pass vacuously")
+	}
+}
+
+// TestCloudPrometheus renders with an outside stack's Prometheus. The default
+// podLabels must also match a kube-prometheus-stack pod, or the external
+// namespace's NetworkPolicy blocks its scrapes.
+func TestCloudPrometheus(t *testing.T) {
+	out := render(t,
+		"--set", "mesh.trustDomain=east.local",
+		"--set", "prometheus.namespace=telemetry",
+		"--set", "prometheus.serviceAccount=kube-prometheus-stack-prometheus")
+	const principal = "east.local/ns/telemetry/sa/kube-prometheus-stack-prometheus"
+	if !bytes.Contains(out, []byte(principal)) {
+		t.Errorf("no policy admits %s", principal)
+	}
+	var policy struct {
+		Spec struct {
+			Ingress []struct {
+				From []struct {
+					NamespaceSelector labelSelector `json:"namespaceSelector"`
+					PodSelector       labelSelector `json:"podSelector"`
+				} `json:"from"`
+				Ports []struct {
+					Port int `json:"port"`
+				} `json:"ports"`
+			} `json:"ingress"`
+		} `json:"spec"`
+	}
+	policies := ofKind[json.RawMessage](t, out, "NetworkPolicy")
+	if len(policies) != 1 {
+		t.Fatalf("%d NetworkPolicies rendered, want 1", len(policies))
+	}
+	if err := json.Unmarshal(policies[0], &policy); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, in := range policy.Spec.Ingress {
+		if len(in.Ports) != 1 || in.Ports[0].Port != 9102 {
+			continue
+		}
+		found = true
+		from := in.From[0]
+		if ns := from.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"]; ns != "telemetry" {
+			t.Errorf("scrape allowed from namespace %q, want telemetry", ns)
+		}
+		if want := map[string]string{"app.kubernetes.io/name": "prometheus"}; !maps.Equal(from.PodSelector.MatchLabels, want) {
+			t.Errorf("scrape allowed from pods %v, want %v", from.PodSelector.MatchLabels, want)
+		}
+	}
+	if !found {
+		t.Error("NetworkPolicy allows no scrape on 9102")
+	}
+}
+
+type labelSelector struct {
+	MatchLabels map[string]string `json:"matchLabels"`
+}
+
+// TestOutsideStackSettingsRequired fails the render, not the running demo,
+// when a setting that points at the outside stack is empty.
+func TestOutsideStackSettingsRequired(t *testing.T) {
+	for _, key := range []string{"prometheus.url", "tracing.backend.name"} {
+		_, err := helmTemplate(t, "--set", key+"=")
+		if err == nil || !strings.Contains(err.Error(), key+" is required") {
+			t.Errorf("empty %s: err %v, want %q", key, err, key+" is required")
+		}
+	}
+}
