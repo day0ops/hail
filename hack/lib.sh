@@ -193,16 +193,15 @@ check_realm_claim() {
   fi
 }
 
-# ops_api_request METHOD PATH OUT
-# Sends METHOD PATH to ops-api through a short-lived port-forward of
-# svc/ops-api, which no route exposes without the ops role, writes the
-# response body to OUT and prints the HTTP status (000 when unreachable).
-# Needs CONTEXT.
-ops_api_request() {
-  local method="$1" path="$2" out="$3" pf_log pf_pid port="" status
+# service_request NAMESPACE SERVICE METHOD PATH OUT
+# Sends METHOD PATH to port 80 of a Service through a short-lived
+# port-forward, writes the response body to OUT and prints the HTTP status
+# (000 when unreachable). Needs CONTEXT.
+service_request() {
+  local ns="$1" svc="$2" method="$3" path="$4" out="$5" pf_log pf_pid port="" status
   pf_log="$(mktemp)"
   # Port 0 lets kubectl pick a free local port, read back from its output.
-  kubectl --context "$CONTEXT" -n "$APP_NS" port-forward svc/ops-api :80 >"$pf_log" 2>&1 &
+  kubectl --context "$CONTEXT" -n "$ns" port-forward "svc/$svc" :80 >"$pf_log" 2>&1 &
   pf_pid=$!
   for _ in $(seq 1 100); do
     port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$pf_log" | head -n 1)"
@@ -211,7 +210,7 @@ ops_api_request() {
     sleep 0.1
   done
   if [[ -z "$port" ]]; then
-    echo "ERROR: port-forward to svc/ops-api failed:" >&2
+    echo "ERROR: port-forward to svc/$svc failed:" >&2
     cat "$pf_log" >&2
     status=000
   else
@@ -221,6 +220,12 @@ ops_api_request() {
   wait "$pf_pid" 2>/dev/null || true
   rm -f "$pf_log"
   echo "$status"
+}
+
+# ops_api_request METHOD PATH OUT
+# service_request to ops-api, which no route exposes without the ops role.
+ops_api_request() {
+  service_request "$APP_NS" ops-api "$@"
 }
 
 # prune_node_images TAG

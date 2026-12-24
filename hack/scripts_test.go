@@ -90,6 +90,7 @@ var targets = map[string][]string{
 	"e2e-ui":       {"make", "-o", "web-deps", "e2e-ui"},
 	"e2e":          {"make", "e2e"},
 	"e2e-load":     {"make", "e2e-load"},
+	"e2e-offline":  {"hack/offline-check.sh"},
 	"soak":         {"hack/soak.sh"},
 }
 

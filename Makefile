@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down reset e2e e2e-ui e2e-lockdown e2e-load soak spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down reset e2e e2e-ui e2e-lockdown e2e-load e2e-offline soak spike-up spike-down spike-images spike-workloads spike-check
 
 # Installs the web dependencies when node_modules is missing or older than
 # the lockfile. The stamp is written after a successful npm ci.
@@ -141,6 +141,12 @@ e2e-lockdown:
 # every guest and resets the demo.
 e2e-load:
 	HAIL_GUEST_LOAD="$${HAIL_GUEST_LOAD:-100}" go test -tags e2e ./test/e2e -run '^TestGuestBookingLoad$$' -count=1 -v -timeout 45m
+
+# Kind only; needs `make up` and a warm tile cache. Cuts the kind nodes off
+# from the internet, runs `make up`, `make e2e` and `make e2e-ui`, and always
+# lifts the block.
+e2e-offline:
+	hack/offline-check.sh
 
 # Samples a running install for SOAK_MINUTES (default 60) and judges restarts,
 # trips, preflight and memory growth. Changes nothing.

@@ -30,6 +30,7 @@
 | `make e2e-lockdown` | Runs both end-to-end suites with zero-trust applied. |
 | `make e2e-load` | Fills the session with guests who each book a ride. |
 | `make soak` | Watches a running install for an hour. |
+| `make e2e-offline` | Runs `make up` and both end-to-end suites with the kind cluster cut off from the internet. |
 
 After a code change, run `make images && make up`. `make up` stops if the images are older than the source. Never run `make e2e` and `make e2e-ui` at the same time, because they book rides as the same riders.
 
@@ -63,7 +64,7 @@ Set `KUBE_CONTEXT` and `PUBLIC_URL` together, so that both name the same install
 make e2e KUBE_CONTEXT=my-cluster PUBLIC_URL=https://hail.example.com JAEGER_URL=
 ```
 
-## Load and soak checks
+## Load, soak and offline checks
 
 `make e2e-load` has 100 guests join and book at the same moment, waits up to 30 minutes for every ride to end, and then ends the session, which deletes every guest and resets the demo. Set `HAIL_GUEST_LOAD` for fewer guests. Don't run it with another suite or while an audience is using the install.
 
@@ -74,6 +75,8 @@ make e2e KUBE_CONTEXT=my-cluster PUBLIC_URL=https://hail.example.com JAEGER_URL=
 | `SOAK_MINUTES` | `60` | Length of the soak. Runs under 30 minutes skip the memory check. |
 | `SOAK_FILE` | a new file in the temporary folder | Where the samples go. |
 | `SOAK_NAMESPACES` | `$APP_NS $INFRA_NS egress external rogue` | Namespaces whose pods are watched. |
+
+`make e2e-offline` works on the kind cluster only and needs a finished `make up` with a warm tile cache. It lifts the block when it ends, also after a failure. If it was killed outright, run `hack/offline-check.sh unblock`.
 
 ## Local addresses
 
