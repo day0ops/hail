@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -155,7 +157,7 @@ func TestSecurityHeaders(t *testing.T) {
 	want := map[string]string{
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "same-origin",
-		"Content-Security-Policy": "frame-ancestors 'none'",
+		"Content-Security-Policy": policy("'self'"),
 		"X-Frame-Options":         "DENY",
 	}
 
@@ -172,6 +174,68 @@ func TestSecurityHeaders(t *testing.T) {
 			if got := rec.Header().Get(k); got != v {
 				t.Errorf("%s %s = %q, want %q", req, k, got, v)
 			}
+		}
+	}
+}
+
+// policy is the full content security policy with scriptSrc as its script sources.
+func policy(scriptSrc string) string {
+	return "default-src 'none'; script-src " + scriptSrc + "; worker-src 'self'; style-src 'self'; " +
+		"img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; " +
+		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
+func hashSource(script string) string {
+	sum := sha256.Sum256([]byte(script))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}
+
+func TestContentSecurityPolicy(t *testing.T) {
+	const script = "\n      if (a && b < 2) { t = \"<p>&amp;</p>\"; }\n    "
+	page := func(inline string) []byte {
+		return []byte("<!doctype html><html><head><!-- <script>no()</script> --><script>" + inline +
+			`</script><script type="module" crossorigin src="/assets/index.js"></script></head></html>`)
+	}
+
+	if got, want := contentSecurityPolicy(page(script)), policy("'self' "+hashSource(script)); got != want {
+		t.Errorf("one inline script:\n got %s\nwant %s", got, want)
+	}
+	if contentSecurityPolicy(page(script)) == contentSecurityPolicy(page(script+";")) {
+		t.Error("changing the script kept the same policy")
+	}
+	two := []byte("<script>a()</script><body><script>b()</script>")
+	if got, want := contentSecurityPolicy(two), policy("'self' "+hashSource("a()")+" "+hashSource("b()")); got != want {
+		t.Errorf("two inline scripts:\n got %s\nwant %s", got, want)
+	}
+	for name, index := range map[string][]byte{"no inline script": []byte(`<script src="/a.js"></script>`), "no page": nil} {
+		if got, want := contentSecurityPolicy(index), policy("'self'"); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, want)
+		}
+	}
+}
+
+func TestPolicyComesFromIndexHTML(t *testing.T) {
+	fsys := fstest.MapFS{"index.html": {Data: []byte("<script>a()</script>")}}
+	rec := get(t, newHandler(fsys, config{}), "/ride")
+	if got, want := rec.Header().Get("Content-Security-Policy"), policy("'self' "+hashSource("a()")); got != want {
+		t.Errorf("policy:\n got %s\nwant %s", got, want)
+	}
+
+	// A build without the bundle still serves.
+	rec = get(t, newHandler(fstest.MapFS{}, config{}), "/config.json")
+	if got, want := rec.Header().Get("Content-Security-Policy"), policy("'self'"); rec.Code != http.StatusOK || got != want {
+		t.Errorf("without index.html = %d %s", rec.Code, got)
+	}
+}
+
+func TestStrictTransportSecurity(t *testing.T) {
+	for publicURL, want := range map[string]string{
+		"https://hail.example.com": "max-age=31536000",
+		"http://localhost:8080":    "",
+	} {
+		rec := get(t, newHandler(testFS(), config{PublicURL: publicURL}), "/ride")
+		if got := rec.Header().Get("Strict-Transport-Security"); got != want {
+			t.Errorf("PUBLIC_URL %s: Strict-Transport-Security = %q, want %q", publicURL, got, want)
 		}
 	}
 }

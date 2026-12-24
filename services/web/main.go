@@ -4,18 +4,26 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"errors"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/day0ops/hail/pkg/httpx"
 )
@@ -59,20 +67,49 @@ func configFromEnv() (config, error) {
 	}, nil
 }
 
-// securityHeaders is the baseline every response carries: no MIME sniffing,
-// no referrer beyond this origin, and no framing, so Confirm and Cancel can't
-// be click-jacked. The full CSP lands with the cloud install.
+// securityHeaders is the fixed baseline every response carries: no MIME
+// sniffing, no referrer beyond this origin, and no framing, so Confirm and
+// Cancel can't be click-jacked.
 var securityHeaders = map[string]string{
-	"X-Content-Type-Options":  "nosniff",
-	"Referrer-Policy":         "same-origin",
-	"Content-Security-Policy": "frame-ancestors 'none'",
-	"X-Frame-Options":         "DENY",
+	"X-Content-Type-Options": "nosniff",
+	"Referrer-Policy":        "same-origin",
+	"X-Frame-Options":        "DENY",
 }
 
-// withSecurityHeaders sets securityHeaders on every response from next.
-func withSecurityHeaders(next http.Handler) http.Handler {
+// contentSecurityPolicy returns the Content-Security-Policy header value for
+// the page in index: everything from this origin only, plus the hash of each
+// inline script in index, so the policy cannot drift from the built page.
+func contentSecurityPolicy(index []byte) string {
+	scripts := "'self'"
+	z := html.NewTokenizer(bytes.NewReader(index))
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		if tt != html.StartTagToken {
+			continue
+		}
+		tag := z.Token()
+		external := slices.ContainsFunc(tag.Attr, func(a html.Attribute) bool { return a.Key == "src" })
+		if tag.DataAtom != atom.Script || external || z.Next() != html.TextToken {
+			continue
+		}
+		// Text normalises newlines as a browser does before it hashes.
+		sum := sha256.Sum256(z.Text())
+		scripts += " 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	}
+	return "default-src 'none'; script-src " + scripts + "; worker-src 'self'; style-src 'self'; " +
+		"img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; " +
+		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
+// withSecurityHeaders sets securityHeaders, the content security policy for
+// index and, when publicURL is https, HSTS on every response from next.
+func withSecurityHeaders(next http.Handler, index []byte, publicURL string) http.Handler {
+	headers := maps.Clone(securityHeaders)
+	headers["Content-Security-Policy"] = contentSecurityPolicy(index)
+	if strings.HasPrefix(publicURL, "https://") {
+		headers["Strict-Transport-Security"] = "max-age=31536000"
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for k, v := range securityHeaders {
+		for k, v := range headers {
 			w.Header().Set(k, v)
 		}
 		next.ServeHTTP(w, r)
@@ -82,7 +119,7 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 // newHandler serves files from fsys. Hashed files under /assets/ are cached
 // forever. Any other path that is not a file and has no extension is a
 // client-side route and gets index.html; a missing asset is a 404. Every
-// response carries securityHeaders.
+// response carries the security headers of withSecurityHeaders.
 func newHandler(fsys fs.FS, cfg config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /config.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -122,7 +159,9 @@ func newHandler(fsys fs.FS, cfg config) http.Handler {
 		w.Header().Set("Cache-Control", revalidate)
 		http.ServeFileFS(w, r, fsys, "index.html")
 	})
-	return withSecurityHeaders(mux)
+	// Without an index.html there is no inline script to allow.
+	index, _ := fs.ReadFile(fsys, "index.html")
+	return withSecurityHeaders(mux, index, cfg.PublicURL)
 }
 
 func main() {

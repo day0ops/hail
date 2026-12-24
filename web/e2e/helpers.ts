@@ -232,6 +232,34 @@ export function watchPage(page: Page): { errors: string[]; foreign: string[] } {
   return { errors, foreign };
 }
 
+/**
+ * Collects page's content security policy violations from its first document
+ * on, so call it before the first goto. Keycloak's pages under /auth carry
+ * their own policy and are left out. Returns the check that there were none.
+ */
+export async function expectNoCSPViolations(page: Page): Promise<() => Promise<void>> {
+  const violations: string[] = [];
+  await page.exposeFunction("__hailCSPViolation", (violation: string) => violations.push(violation));
+  await page.addInitScript(() => {
+    if (location.pathname.startsWith("/auth/")) return;
+    const { __hailCSPViolation: report } = window as unknown as { __hailCSPViolation: (violation: string) => void };
+    document.addEventListener("securitypolicyviolation", (e) =>
+      report(`${e.effectiveDirective} blocked ${e.blockedURI} on ${location.pathname}`),
+    );
+  });
+  // A worker's violations reach neither the document nor page.on("console"), only the browser's log.
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on("Log.entryAdded", ({ entry }) => {
+    if (entry.source === "worker" && entry.text.includes("Content Security Policy")) violations.push(entry.text);
+  });
+  await cdp.send("Log.enable");
+  return async () => {
+    // A round trip, so reports still on their way arrive first.
+    await page.evaluate(() => 0);
+    expect(violations, "content security policy violations").toEqual([]);
+  };
+}
+
 /** Opens path and logs in through the real Keycloak page the app redirects to, landing back on path. */
 export async function login(page: Page, username: string, path = "/ride"): Promise<void> {
   await page.goto(path);

@@ -7,6 +7,7 @@ import {
   drawnCars,
   drawnFeatures,
   expectFleet,
+  expectNoCSPViolations,
   fetchJoinCode,
   LOCKDOWN,
   MARGIN_S,
@@ -118,6 +119,7 @@ async function book(app: Page): Promise<void> {
 test("a guest's ride shows on the console, and leaving frees the slot", async ({ page, browser, rider, theme }) => {
   test.setTimeout((MATCH_S + 5 * MARGIN_S) * 1000);
   const seen = watchPage(page);
+  const noCSPViolations = await expectNoCSPViolations(page);
   await openConsole(page, rider, theme);
   await expectFleet(page);
   const join = await fetchJoinCode();
@@ -150,6 +152,7 @@ test("a guest's ride shows on the console, and leaving frees the slot", async ({
   });
   expect(seen.errors, "console errors").toEqual([]);
   expect(seen.foreign, "requests to other origins").toEqual([]);
+  await noCSPViolations();
 });
 
 test("a failing preflight opens its details over the map", async ({ page, rider, theme }) => {

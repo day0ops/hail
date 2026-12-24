@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import {
   cancelOnPhone,
   deleteGuest,
+  expectNoCSPViolations,
   fetchJoinCode,
   login,
   MARGIN_S,
@@ -20,6 +21,7 @@ test.setTimeout((MATCH_S + 4 * MARGIN_S) * 1000);
 test("a guest joins from the code, books until a driver is assigned, cancels and resumes after a reload", async ({ page, theme, isMobile }, info) => {
   test.skip(!isMobile, "the audience joins on phones");
   const seen = watchPage(page);
+  const noCSPViolations = await expectNoCSPViolations(page);
   const shot = (name: string) => page.screenshot({ path: `${SCREENSHOTS}${info.project.name}/join-${name}.png`, fullPage: true });
   // The guest deletes itself at the end, so runs never pile up towards the cap.
   let refreshToken: string | undefined;
@@ -65,6 +67,7 @@ test("a guest joins from the code, books until a driver is assigned, cancels and
 
     expect(seen.errors, "console errors").toEqual([]);
     expect(seen.foreign, "requests to other origins").toEqual([]);
+    await noCSPViolations();
   } finally {
     // The app may have refreshed since joining; its latest token is preferred when the page can still answer.
     const token = (await storedRefreshToken(page).catch(() => undefined)) ?? refreshToken;

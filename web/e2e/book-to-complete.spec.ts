@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import {
   ensureRiderIdle,
   expectCarVisible,
+  expectNoCSPViolations,
   expectPickupVisible,
   extendTimeout,
   LegSpeeds,
@@ -34,6 +35,7 @@ function distanceMeters(text: string): number {
 test("books a ride and follows it to completion", async ({ page, rider, theme, isMobile }, info) => {
   const phone = isMobile;
   const seen = watchPage(page);
+  const noCSPViolations = await expectNoCSPViolations(page);
   let shot = 0;
 
   /**
@@ -105,6 +107,7 @@ test("books a ride and follows it to completion", async ({ page, rider, theme, i
   await expect(ridePanel(page).getByRole("button", { name: "Book again" })).toBeInViewport({ ratio: 1 });
 
   if (phone) await toggleSheetFromKeyboard(page);
+  await noCSPViolations();
 });
 
 /** The grabber is a real button: Enter and Space each flip the sheet between expanded and collapsed. */
