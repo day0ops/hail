@@ -160,21 +160,25 @@ func testDispatchMirror(t *testing.T, ops rider) {
 	r := demoRider(t, 1)
 	waitIdle(t, r, c.activeRides)
 	stepNext(t, ops, name)
-	waitEvidence(t, ops, "mirrored requests and both ETAs", 90*time.Second, func(e evidenceView) bool {
-		m := e.Scenarios.Mirror
-		return m.MirroredPerMinute != nil && *m.MirroredPerMinute > 0 && m.EtaP50Seconds.V1 != nil && m.EtaP50Seconds.V2 != nil
-	})
 
-	// The shadow matcher must never cost a real rider their match.
+	// The test books the ride to mirror, because the simulator can go 90 s
+	// without one. Connections opened before the step skip the mirror until
+	// the waypoint drains them, which takes 5 s.
+	time.Sleep(10 * time.Second)
 	tripID, _, _ := c.book(t, r)
 	t.Cleanup(func() {
 		if err := cancelBooking(r, tripID); err != nil {
 			t.Error(err)
 		}
 	})
+	// The shadow matcher must never cost a real rider their match.
 	if state := waitFirstState(t, r, tripID); state != api.TripDriverAssigned {
 		t.Errorf("%s's trip %s went from Requested to %s under the mirror, want DriverAssigned", r.username, tripID, state)
 	}
+	waitEvidence(t, ops, "mirrored requests and both ETAs", 90*time.Second, func(e evidenceView) bool {
+		m := e.Scenarios.Mirror
+		return m.MirroredPerMinute != nil && *m.MirroredPerMinute > 0 && m.EtaP50Seconds.V1 != nil && m.EtaP50Seconds.V2 != nil
+	})
 }
 
 func testFaultInjection(t *testing.T, ops rider) {
