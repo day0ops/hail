@@ -1,5 +1,5 @@
-# Spec 7.2 identity routing: kgateway sets x-rider-tier from the JWT and
-# trip-service forwards it to pricing, so beta riders get v2 fares.
+# kgateway sets x-rider-tier from the JWT and trip-service forwards it to
+# pricing, so beta riders get v2 fares.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

@@ -23,8 +23,8 @@ spec:
         - operation:
             ports: ["9102"]
 ---
-# Spec 6.5 caller restrictions: riders only through kgateway, assignment
-# only from dispatch, the trip lifecycle only from driver-simulator.
+# Riders only through kgateway, assignment only from dispatch, the trip
+# lifecycle only from driver-simulator.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:

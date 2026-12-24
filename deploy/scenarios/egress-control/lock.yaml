@@ -1,6 +1,6 @@
-# Spec 7.2 egress control: once any ALLOW policy binds the egress waypoint,
-# everything it does not allow is denied, so only payment reaches the
-# payment provider and every other host and caller gets 403 RBAC.
+# Once any ALLOW policy binds the egress waypoint, everything it does not
+# allow is denied, so only payment reaches the payment provider and every
+# other host and caller gets 403 RBAC.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:

@@ -1,5 +1,5 @@
-# STRICT never reaches the ingress's plaintext browser traffic: ztunnel does
-# not capture the ingress's inbound (gateway.yaml).
+# STRICT never reaches the ingress's plaintext browser traffic, since ztunnel
+# does not capture what comes into the ingress.
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:

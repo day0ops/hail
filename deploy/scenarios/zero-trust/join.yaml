@@ -1,4 +1,4 @@
-# join's L4 policy is the chart's join-l4.
+# join already has an L4 policy, in place before the lock-down.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:

@@ -1,5 +1,5 @@
-# Spec 7.2 fault injection: a 12 s delay pushes time to match past the
-# rider app's 10 s "still searching" threshold.
+# A 12 s delay pushes time to match past the rider app's 10 s "still
+# searching" threshold.
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:

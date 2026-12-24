@@ -1,4 +1,4 @@
-# The OSRM_URL callers, plus kgateway for the riders' /api/route.
+# The services that ask for routes, plus kgateway for the riders' /api/route.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:

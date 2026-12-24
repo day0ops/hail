@@ -1,5 +1,5 @@
-# Spec 7.2 fault injection at the waypoint. A VirtualService is ignored
-# while an HTTPRoute is attached to the same host, hence the exclusions.
+# The waypoint injects the fault. A VirtualService is ignored while an
+# HTTPRoute is attached to the same host, hence the exclusions.
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:

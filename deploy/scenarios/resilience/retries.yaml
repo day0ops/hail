@@ -1,8 +1,7 @@
-# Spec 7.2 resilience: retries hide the broken replica's 503s and stalls,
-# and outlier detection ejects it. A VirtualService, not an HTTPRoute: a
-# per-try timeout is retried only on 5xx or reset, which Istio's
-# translation of the HTTPRoute retry omits, so stalls would reach dispatch
-# as 504s.
+# Retries hide the broken replica's 503s and stalls, and outlier detection
+# ejects it. A VirtualService, not an HTTPRoute: a per-try timeout is
+# retried only on 5xx or reset, which Istio's translation of the HTTPRoute
+# retry omits, so stalls would reach dispatch as 504s.
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:

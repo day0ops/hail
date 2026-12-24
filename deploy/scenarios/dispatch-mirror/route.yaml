@@ -1,5 +1,5 @@
-# Spec 7.2 dispatch mirror: matching v2 sees a copy of every match request
-# and its responses are discarded, so real assignments still come from v1.
+# Matching v2 sees a copy of every match request and its responses are
+# discarded, so real assignments still come from v1.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

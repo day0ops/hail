@@ -1,4 +1,4 @@
-# Client port for every app identity that sets NATS_URL. The cluster and
+# Client port for every app identity that uses NATS. The cluster and
 # monitoring ports admit only the NATS servers; nothing scrapes them.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
