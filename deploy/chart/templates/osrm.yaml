@@ -67,3 +67,21 @@ spec:
       port: 80
       targetPort: http
       appProtocol: http
+---
+# OSRM closes idle connections after 5 s. The ingress keeps them for an hour
+# by default, so a request sent just as OSRM closes one fails with a 503.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: osrm
+  namespace: {{ $ns }}
+  labels:
+    app: osrm
+    app.kubernetes.io/part-of: hail
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: osrm
+  commonHttpProtocolOptions:
+    idleTimeout: 3s

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
@@ -235,4 +236,42 @@ func TestL4Locks(t *testing.T) {
 			t.Errorf("%s rules:\n got %+v\nwant %+v", c.name, got, c.rules)
 		}
 	}
+}
+
+type backendConfigPolicy struct {
+	Metadata struct {
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Spec struct {
+		TargetRefs []struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		} `json:"targetRefs"`
+		CommonHTTPProtocolOptions struct {
+			IdleTimeout string `json:"idleTimeout"`
+		} `json:"commonHttpProtocolOptions"`
+	} `json:"spec"`
+}
+
+// TestIngressDropsIdleOSRMConnectionsFirst checks the ingress gives up an
+// idle OSRM connection before OSRM closes it. Otherwise a request sent as
+// OSRM closes the connection fails with a 503.
+func TestIngressDropsIdleOSRMConnectionsFirst(t *testing.T) {
+	const osrmKeepAlive = 5 * time.Second
+	for _, p := range ofKind[backendConfigPolicy](t, render(t), "BackendConfigPolicy") {
+		for _, ref := range p.Spec.TargetRefs {
+			if p.Metadata.Namespace != "rideshare-infra" || ref.Kind != "Service" || ref.Name != "osrm" {
+				continue
+			}
+			idle, err := time.ParseDuration(p.Spec.CommonHTTPProtocolOptions.IdleTimeout)
+			if err != nil {
+				t.Fatalf("idle timeout: %v", err)
+			}
+			if idle <= 0 || idle >= osrmKeepAlive {
+				t.Errorf("idle timeout %v, want under OSRM's %v", idle, osrmKeepAlive)
+			}
+			return
+		}
+	}
+	t.Error("no BackendConfigPolicy targets the osrm Service")
 }
