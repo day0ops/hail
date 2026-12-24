@@ -803,6 +803,37 @@ func TestNextVerifiesAfterApplying(t *testing.T) {
 	}
 }
 
+func TestListReportsVerifiedSteps(t *testing.T) {
+	list, err := scenarios.Load(scenarios.FS)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	fake := kubetest.NewFake()
+	actions := map[string]engine.Action{scenarios.ProbeAction: &verifyingProbe{fake: fake}}
+	for _, name := range []string{"chaos-on", "chaos-off", "kill-query-service"} {
+		actions[name] = &recordingAction{}
+	}
+	e, err := engine.New(fake, list, vars, actions, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	views, err := e.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var got []string
+	for _, v := range views {
+		for _, st := range v.Steps {
+			if st.Verified {
+				got = append(got, v.Name+"/"+st.Label)
+			}
+		}
+	}
+	if want := []string{"egress-control/Lock egress", "zero-trust/Lock down"}; !slices.Equal(got, want) {
+		t.Fatalf("verified steps: got %v, want %v", got, want)
+	}
+}
+
 func TestNextFailsWhenStepNotInEffect(t *testing.T) {
 	fake := kubetest.NewFake()
 	probe := &verifyingProbe{fake: fake, fail: errors.New("probe exfil not denied after 50s: allowed 200 OK")}

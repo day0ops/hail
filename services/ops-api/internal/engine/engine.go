@@ -84,6 +84,9 @@ type StepView struct {
 	Action string `json:"action,omitempty"`
 	// Manifests is the rendered YAML the step applies.
 	Manifests string `json:"manifests"`
+	// Verified means Next returns only once the mesh denies the step's
+	// verify probes.
+	Verified bool `json:"verified"`
 }
 
 // ScenarioView is a scenario and its live state.
@@ -191,7 +194,7 @@ func (e *Engine) newEntry(s scenarios.Scenario) (entry, error) {
 		if err != nil {
 			return entry{}, err
 		}
-		en.view.Steps = append(en.view.Steps, StepView{Label: st.Label, Action: st.Action, Manifests: text})
+		en.view.Steps = append(en.view.Steps, StepView{Label: st.Label, Action: st.Action, Manifests: text, Verified: len(st.Verify) > 0})
 		applied, err := s.Render(i+1, e.vars)
 		if err != nil {
 			return entry{}, err
