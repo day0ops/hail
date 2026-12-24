@@ -2,8 +2,9 @@ apiVersion: v2
 name: hail
 description: Hail demo ride services, OSRM and NATS JetStream
 type: application
+# hack/publish-chart.sh sets both on publish. appVersion is the image tag.
 version: 0.1.0
-appVersion: "0.1.0"
+appVersion: v0.1.0
 dependencies:
   - name: nats
     version: 2.15.3
