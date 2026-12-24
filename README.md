@@ -47,7 +47,7 @@ make images   # build the images and load them into a kind cluster
 make up       # install the mesh, the gateway and Hail
 ```
 
-To install a published release without building anything, run `HAIL_VERSION=v0.1.1 make up` instead of both. That does not need Go or Node.js.
+To install a published release without building anything, run `HAIL_VERSION=v0.1.2 make up` instead of both. That does not need Go or Node.js.
 
 `make up` prints the demo logins when it finishes. Then open:
 
