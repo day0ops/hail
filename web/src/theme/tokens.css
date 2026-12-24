@@ -82,8 +82,9 @@
   --console-rail-bg: #0e1319;
   /* Unselected rating star: at least 3:1 against the panel (WCAG 1.4.11). */
   --star-empty: rgba(255, 255, 255, 0.4);
-  /* The console's guest-rider ring on the map: same value in both themes, unlike every other color token here. */
+  /* Guest riders and idle cars on the console's always-light map: same values in both themes. */
   --guest: #ff4fa3;
+  --car-idle: #8b95a3;
 }
 
 :root[data-theme="soft"] {
@@ -145,6 +146,7 @@
   --console-rail-bg: var(--bg);
   /* Unselected rating star: at least 3:1 against the panel (WCAG 1.4.11). */
   --star-empty: #968a77;
-  /* Same value as Night's --guest: the guest-rider ring doesn't change with theme. */
+  /* Same values as Night's: the map, and what these mark on it, don't change with theme. */
   --guest: #ff4fa3;
+  --car-idle: #8b95a3;
 }

@@ -51,7 +51,36 @@ describe("buildSoftStyle", () => {
   });
 
   it("has unique layer ids", () => {
-    const ids = style.layers.map((l) => l.id);
-    expect(new Set(ids).size).toBe(ids.length);
+    for (const { layers } of [style, buildSoftStyle(ORIGIN, { allDrivableRoads: true })]) {
+      const ids = layers.map((l) => l.id);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
+});
+
+describe("buildSoftStyle allDrivableRoads", () => {
+  const plain = buildSoftStyle(ORIGIN);
+  const all = buildSoftStyle(ORIGIN, { allDrivableRoads: true });
+  const layer = (style: typeof plain, id: string) => style.layers.find((l) => l.id === id);
+
+  it("draws minor roads from city zoom", () => {
+    expect(layer(all, "road-minor")?.minzoom).toBe(10);
+    expect(layer(all, "road-minor-casing")?.minzoom).toBe(10);
+  });
+
+  it("draws drivable service roads from city zoom, without tracks and paths", () => {
+    for (const id of ["road-drivable-service", "road-drivable-service-casing"]) {
+      const l = layer(all, id);
+      expect(l?.minzoom).toBe(10);
+      expect(JSON.stringify(l && "filter" in l ? l.filter : null)).toContain('["literal",["service"]]');
+    }
+  });
+
+  it("leaves the rider app's style alone", () => {
+    expect(layer(plain, "road-minor")?.minzoom).toBe(12);
+    expect(plain.layers.some((l) => l.id.includes("drivable"))).toBe(false);
+    expect(buildSoftStyle(ORIGIN, { allDrivableRoads: false })).toEqual(plain);
+    const ids = (s: typeof plain) => s.layers.map((l) => l.id).filter((id) => !id.includes("drivable"));
+    expect(ids(all)).toEqual(ids(plain));
   });
 });

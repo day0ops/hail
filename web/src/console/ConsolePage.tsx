@@ -2,6 +2,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { PresenterOnly } from "../ops/PresenterOnly";
 import { ConsoleNoticeProvider } from "./ConsoleNotice";
 import { ConsoleTopBar } from "./ConsoleTopBar";
+import { ConsoleMap } from "./map/ConsoleMap";
 
 /**
  * The presenter console at /ops: a top bar over a grid with `map`, `rail`
@@ -19,7 +20,7 @@ function Console() {
     <div className="console__grid">
       <ConsoleNoticeProvider>
         <ConsoleTopBar />
-        <div className="console__map" data-slot="map" />
+        <ConsoleMap />
         <aside className="console__rail" data-slot="rail" />
         <div className="console__strip" data-slot="strip" />
       </ConsoleNoticeProvider>

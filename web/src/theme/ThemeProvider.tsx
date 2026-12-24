@@ -29,6 +29,12 @@ function initialTheme(): Theme {
 /** Matches --accent in tokens.css, for map layers and markers that need a literal colour. */
 export const ACCENT: Record<Theme, string> = { night: "#c6ff3d", soft: "#5b4cf0" };
 
+/** Matches --guest in tokens.css: guest riders look the same in both themes. */
+export const GUEST = "#ff4fa3";
+
+/** Matches --car-idle in tokens.css. */
+export const CAR_IDLE = "#8b95a3";
+
 // Matches --bg in tokens.css so the browser chrome follows the theme.
 const CHROME_COLOR: Record<Theme, string> = { night: "#0b0f14", soft: "#f6f3ee" };
 

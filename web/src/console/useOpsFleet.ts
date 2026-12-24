@@ -10,12 +10,15 @@ interface OpsSnapshot {
   drivers: Record<string, DriverPosition>;
 }
 
-interface FleetState {
+/** The live trips and drivers, by ID. */
+export interface FleetState {
   trips: Map<string, TripView>;
   drivers: Map<string, DriverPosition>;
+  /** Snapshots received so far. A trip gone while this stays the same has ended; across a change it may just be missing. */
+  snapshots: number;
 }
 
-const EMPTY: FleetState = { trips: new Map(), drivers: new Map() };
+const EMPTY: FleetState = { trips: new Map(), drivers: new Map(), snapshots: 0 };
 
 function applyFleetEvent(state: FleetState, ev: SSEEvent): FleetState {
   switch (ev.event) {
@@ -24,6 +27,7 @@ function applyFleetEvent(state: FleetState, ev: SSEEvent): FleetState {
       return {
         trips: new Map(snap.trips.map((t) => [t.id, t])),
         drivers: new Map(Object.entries(snap.drivers)),
+        snapshots: state.snapshots + 1,
       };
     }
     case "trip": {
@@ -50,9 +54,9 @@ function applyFleetEvent(state: FleetState, ev: SSEEvent): FleetState {
  * connection's snapshot replaces both maps wholesale; a trip that reaches a
  * terminal state is dropped, and a removed driver position is deleted.
  */
-export function useOpsFleet(): { trips: Map<string, TripView>; drivers: Map<string, DriverPosition>; status: StreamStatus } {
+export function useOpsFleet(): FleetState & { status: StreamStatus } {
   const [state, setState] = useState<FleetState>(EMPTY);
   const onEvent = useCallback((ev: SSEEvent) => setState((s) => applyFleetEvent(s, ev)), []);
   const status = useEventStream(FLEET_PATH, onEvent);
-  return { trips: state.trips, drivers: state.drivers, status };
+  return { ...state, status };
 }

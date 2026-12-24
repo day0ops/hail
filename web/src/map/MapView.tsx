@@ -12,8 +12,9 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { loadDetailTiles } from "./detailTiles";
 import type { LngLat as Point } from "./interpolate";
-import { buildSoftStyle } from "./style";
+import { buildSoftStyle, TILE_SOURCE } from "./style";
 
 // Vite does not emit MapLibre's separate worker file on its own; hash and serve it as an asset.
 setWorkerUrl(workerUrl);
@@ -68,6 +69,10 @@ interface MapViewProps {
   /** What to frame. Re-applied when the key or the padding changes. */
   fit?: MapFit | null;
   onMapClick?: (lngLat: LngLat) => void;
+  /** What the map first shows, instead of the city centre: [south-west, north-east] corners, and pixels around them. */
+  opening?: { bounds: [[number, number], [number, number]]; padding: number };
+  /** Draw every road a car can be on from city zoom; read once, when the map is created. */
+  allDrivableRoads?: boolean;
   /** Map layers and markers such as CarMarker and RouteLine. */
   children?: ReactNode;
 }
@@ -77,10 +82,11 @@ interface MapViewProps {
  * It is not bounded: riders can pan and zoom freely, and out-of-area picks are
  * rejected server-side. Tiles, glyphs and sprites all come from the same origin.
  */
-export function MapView({ padding, fit, onMapClick, children }: MapViewProps) {
+export function MapView({ padding, fit, onMapClick, opening, allDrivableRoads, children }: MapViewProps) {
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const clickRef = useRef(onMapClick);
   const initialPadding = useRef(cameraPadding(padding?.bottom ?? 0, padding?.left ?? 0));
+  const initialView = useRef({ opening, allDrivableRoads });
   const fitRef = useRef(fit);
   const bottom = padding?.bottom ?? 0;
   const left = padding?.left ?? 0;
@@ -101,11 +107,13 @@ export function MapView({ padding, fit, onMapClick, children }: MapViewProps) {
 
   const attach = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
+    const { opening, allDrivableRoads } = initialView.current;
     const instance = new MapLibreMap({
       container: el,
-      style: buildSoftStyle(window.location.origin),
-      center: SF_CENTER,
-      zoom: 12,
+      style: buildSoftStyle(window.location.origin, { allDrivableRoads }),
+      ...(opening
+        ? { bounds: opening.bounds, fitBoundsOptions: { padding: opening.padding } }
+        : { center: SF_CENTER, zoom: 12 }),
       minZoom: 1.5,
       maxZoom: 19,
       attributionControl: false,
@@ -116,6 +124,7 @@ export function MapView({ padding, fit, onMapClick, children }: MapViewProps) {
     instance.setPadding(initialPadding.current);
     instance.touchZoomRotate.disableRotation();
     instance.on("click", (e) => clickRef.current?.(e.lngLat));
+    if (allDrivableRoads) instance.once("style.load", () => loadDetailTiles(instance, TILE_SOURCE));
     let disposed = false;
     instance.once("load", () => {
       if (!disposed) setMap(instance);

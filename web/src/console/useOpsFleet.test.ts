@@ -70,6 +70,7 @@ describe("useOpsFleet", () => {
     expect(result.current.status).toBe("live");
     expect(result.current.trips.get("t1")?.state).toBe("Requested");
     expect(result.current.drivers.get("d1")?.lat).toBe(1);
+    expect(result.current.snapshots).toBe(1);
 
     first.close();
     await flush();
@@ -81,6 +82,7 @@ describe("useOpsFleet", () => {
     expect(result.current.drivers.has("d1")).toBe(false);
     expect(result.current.trips.get("t2")?.state).toBe("Requested");
     expect(result.current.drivers.get("d2")?.lat).toBe(2);
+    expect(result.current.snapshots).toBe(2);
     unmount();
   });
 
@@ -122,6 +124,7 @@ describe("useOpsFleet", () => {
     s.send("trip", trip("t1", "Completed"));
     await flush();
     expect(result.current.trips.has("t1")).toBe(false);
+    expect(result.current.snapshots).toBe(1);
     unmount();
   });
 

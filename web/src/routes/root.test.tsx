@@ -50,6 +50,9 @@ vi.mock("../auth/oidc", async (importActual) => ({
   createUserManager: () => manager,
 }));
 
+// jsdom has no WebGL, so the console's map stays empty.
+vi.mock("../map/MapView", () => ({ MapView: () => null, useMap: () => null }));
+
 const fetchMock = vi.fn<typeof fetch>();
 
 const guestTokens: GuestTokens = {

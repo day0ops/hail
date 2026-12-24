@@ -1,4 +1,5 @@
 import { screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JoinCode } from "../api/join";
 import { renderRoutes } from "../test/router";
@@ -10,6 +11,9 @@ let roles: string[];
 vi.mock("../auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "u1", name: "Demo Ops", tier: "standard", roles }, mode: "oidc", logout: vi.fn() }),
 }));
+
+vi.mock("../map/MapView", () => ({ MapView: ({ children }: { children: ReactNode }) => children, useMap: () => null }));
+vi.mock("maplibre-gl", () => ({ Marker: class {} }));
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -37,6 +41,7 @@ function mockOpsFetch() {
     if (path === "/api/ops/evidence") return Promise.resolve(json(evidence));
     if (path === "/api/ops/preflight") return Promise.resolve(json(preflight));
     if (path === "/api/join/code") return Promise.resolve(json(joinCode));
+    if (path === "/api/query/ops/stream") return new Promise(() => {});
     if (path === "https://hail.example.com") return Promise.resolve(new Response(null));
     throw new Error(`unexpected fetch: ${path}`);
   });

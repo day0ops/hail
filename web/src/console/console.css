@@ -1,4 +1,4 @@
-/* Presenter console (/ops): page shell, top bar, join dialog and preflight pill. */
+/* Presenter console (/ops): page shell, top bar, fleet map, join dialog and preflight pill. */
 
 .console__grid {
   position: relative;
@@ -234,7 +234,9 @@ button.console__pill {
 .console__map {
   grid-area: map;
   position: relative;
-  background: var(--map-bg) center / cover no-repeat;
+  /* Keeps the map's own stacking order from competing with the notice floating over it. */
+  isolation: isolate;
+  background: var(--map-bg);
 }
 
 .console__rail {
@@ -249,6 +251,158 @@ button.console__pill {
   min-height: 0;
   border-top: 1px solid var(--border);
   background: var(--bg);
+}
+
+/* Fleet map */
+
+.console__float {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  backdrop-filter: blur(var(--blur));
+  box-shadow: var(--shadow-panel);
+}
+
+.console__legend {
+  top: 18px;
+  left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.console__legend li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+/* Swatches share a 16px column so the labels line up. */
+.console__legend-car {
+  width: 10px;
+  height: 18px;
+  margin: 0 3px;
+  border: 1.5px solid #14171c;
+  border-radius: 4px;
+  background: var(--car-idle);
+}
+
+.console__legend-car--trip {
+  background: var(--accent);
+}
+
+.console__legend-guest {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--guest);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--guest) 20%, transparent);
+}
+
+.console__zoom {
+  right: 18px;
+  /* Clears the map attribution in the same corner. */
+  bottom: 36px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.console__zoom button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.console__zoom button:hover {
+  background: var(--surface-hover);
+}
+
+.console__zoom button:focus-visible {
+  outline-offset: -3px;
+}
+
+.console__zoom button + button {
+  border-top: 1px solid var(--border);
+}
+
+/* Stacks of guest labels are map markers: MapLibre positions them, and drags pass through to the map. */
+.console__guests {
+  z-index: 1;
+  display: flex;
+  /* The oldest request comes first, at the bottom. */
+  flex-direction: column-reverse;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-solid);
+  box-shadow: 0 4px 14px rgba(20, 23, 28, 0.28);
+  color: var(--text-muted);
+  /* MapLibre sets its own font on the map container. */
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.console__guest b {
+  font-size: 13.5px;
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+.console__guest-status {
+  font-weight: var(--weight-medium);
+}
+
+.console__guest-status--late {
+  color: var(--pending);
+}
+
+.console__rebuilding {
+  position: absolute;
+  inset: 0;
+  /* Over the map and its guest labels, under the legend and zoom buttons. */
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--map-bg) 55%, transparent);
+  pointer-events: none;
+}
+
+.console__rebuilding-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-panel);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.console__rebuilding .spinner {
+  width: 18px;
+  height: 18px;
+  border-width: 2.5px;
 }
 
 /* Notice: shares the map's grid area so it floats top-centre over it without nesting inside the slot. */

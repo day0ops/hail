@@ -3,10 +3,14 @@ import type { ExpressionSpecification, FilterSpecification, LayerSpecification, 
 /** Layer that RouteLine draws beneath, so routes sit under road names. */
 export const ROUTE_BEFORE_LAYER = "road-name";
 
+/** The style's one vector tile source. */
+export const TILE_SOURCE = "openmaptiles";
+
 // Font stacks must match tiles.warm.fonts in deploy/chart/values.yaml, the
 // only stacks the tiles proxy has glyphs cached for.
 const REGULAR = ["Noto Sans Regular"];
-const BOLD = ["Noto Sans Bold"];
+/** The font stack for text that stands out. */
+export const BOLD = ["Noto Sans Bold"];
 const ITALIC = ["Noto Sans Italic"];
 
 // Continent labels are omitted on purpose: their names are raw multi-value strings.
@@ -161,12 +165,35 @@ const ROAD_GROUPS: RoadGroup[] = [
   },
 ];
 
+// The drivable part of "service" alone: tracks and paths stay at street zoom.
+const DRIVABLE_SERVICE: RoadGroup = {
+  id: "drivable-service",
+  classes: ["service"],
+  fill: C.roadMinor,
+  casing: C.roadMinorCase,
+  minzoom: 10,
+  width: [
+    [10, 0.4],
+    [14, 1.2],
+    [18, 8],
+  ],
+  casingExtra: 0.8,
+};
+
+function roadGroups(allDrivableRoads: boolean): RoadGroup[] {
+  if (!allDrivableRoads) return ROAD_GROUPS;
+  return ROAD_GROUPS.flatMap((g) => {
+    if (g.id === "service") return [g, DRIVABLE_SERVICE];
+    return g.id === "minor" ? [{ ...g, minzoom: 10 }] : [g];
+  });
+}
+
 function roadFilter(classes: string[]): FilterSpecification {
   return ["all", ["==", ["geometry-type"], "LineString"], ["in", ["get", "class"], ["literal", classes]]];
 }
 
-function roadLayers(): LayerSpecification[] {
-  const casings = ROAD_GROUPS.map(
+function roadLayers(groups: RoadGroup[]): LayerSpecification[] {
+  const casings = groups.map(
     (g): LayerSpecification => ({
       id: `road-${g.id}-casing`,
       type: "line",
@@ -181,7 +208,7 @@ function roadLayers(): LayerSpecification[] {
       },
     }),
   );
-  const fills = ROAD_GROUPS.map(
+  const fills = groups.map(
     (g): LayerSpecification => ({
       id: `road-${g.id}`,
       type: "line",
@@ -230,12 +257,18 @@ function placeLayer(
   };
 }
 
+/** Style variations between the rider app and the console. */
+export interface SoftStyleOptions {
+  /** Draw every road a car can be snapped to from city zoom on, so no car looks parked off-street. */
+  allDrivableRoads?: boolean;
+}
+
 /**
  * Builds the light "Soft" MapLibre style for the OpenMapTiles schema served by
  * the tiles proxy at origin. The vector source uses the proxy's TileJSON, which
  * already rewrites tile URLs to the proxy; glyphs and sprite resolve there too.
  */
-export function buildSoftStyle(origin: string): StyleSpecification {
+export function buildSoftStyle(origin: string, opts: SoftStyleOptions = {}): StyleSpecification {
   const base = origin.replace(/\/+$/, "");
   return {
     version: 8,
@@ -359,7 +392,7 @@ export function buildSoftStyle(origin: string): StyleSpecification {
         filter: ["all", ["==", ["get", "class"], "rail"], ["!=", ["get", "brunnel"], "tunnel"]],
         paint: { "line-color": C.rail, "line-width": zoomFill([11, 0.5], [16, 1.6]) },
       },
-      ...roadLayers(),
+      ...roadLayers(roadGroups(opts.allDrivableRoads ?? false)),
       {
         id: "boundary-state",
         type: "line",
@@ -405,6 +438,8 @@ export function buildSoftStyle(origin: string): StyleSpecification {
         type: "symbol",
         source: "openmaptiles",
         "source-layer": "water_name",
+        // The finer tiles name every cove and channel, which crowds the city view.
+        ...(opts.allDrivableRoads && { minzoom: 13 }),
         filter: SINGLE_NAME,
         layout: {
           "text-field": NAME,
