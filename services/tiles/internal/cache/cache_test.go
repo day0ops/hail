@@ -144,9 +144,14 @@ func TestCacheRejectsInvalidKeys(t *testing.T) {
 	}
 }
 
+type refuseAll struct{}
+
+func (refuseAll) Reserve(int) bool { return false }
+func (refuseAll) Release(int)      {}
+
 func TestCacheDoWithRefusedIsNotStored(t *testing.T) {
 	c, _ := newCache(t)
-	got, err := c.DoWith("k", func() ([]byte, error) { return []byte("x"), nil }, func(int) bool { return false })
+	got, err := c.DoWith("k", func() ([]byte, error) { return []byte("x"), nil }, refuseAll{})
 	if err != nil || string(got) != "x" {
 		t.Fatalf("DoWith = %q, %v", got, err)
 	}

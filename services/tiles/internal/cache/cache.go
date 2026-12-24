@@ -174,9 +174,17 @@ func (c *Cache) Do(key string, fetch func() ([]byte, error)) ([]byte, error) {
 	return c.DoWith(key, fetch, nil)
 }
 
-// DoWith is Do with an admission check: when admit is non-nil and returns
-// false for the fetched size, the result is returned but not stored.
-func (c *Cache) DoWith(key string, fetch func() ([]byte, error), admit func(size int) bool) ([]byte, error) {
+// Admission decides whether a fetched entry is stored. Reserve is called
+// with its size and returns false to skip storing it; Release takes a
+// reservation back when the store fails.
+type Admission interface {
+	Reserve(size int) bool
+	Release(size int)
+}
+
+// DoWith is Do with an admission check: when admit is non-nil and refuses the
+// fetched size, the result is returned but not stored.
+func (c *Cache) DoWith(key string, fetch func() ([]byte, error), admit Admission) ([]byte, error) {
 	data, err := c.Get(key)
 	if err == nil {
 		return data, nil
@@ -206,7 +214,7 @@ func (c *Cache) DoWith(key string, fetch func() ([]byte, error), admit func(size
 
 // fill re-checks the disk first: another caller may have stored the key
 // between this caller's miss and its registration as the in-flight leader.
-func (c *Cache) fill(key string, fetch func() ([]byte, error), admit func(size int) bool) ([]byte, error) {
+func (c *Cache) fill(key string, fetch func() ([]byte, error), admit Admission) ([]byte, error) {
 	if data, err := c.Get(key); err == nil {
 		return data, nil
 	}
@@ -214,10 +222,13 @@ func (c *Cache) fill(key string, fetch func() ([]byte, error), admit func(size i
 	if err != nil {
 		return nil, err
 	}
-	if admit != nil && !admit(len(data)) {
+	if admit != nil && !admit.Reserve(len(data)) {
 		return data, nil
 	}
 	if err := c.Put(key, data); err != nil {
+		if admit != nil {
+			admit.Release(len(data))
+		}
 		return nil, err
 	}
 	return data, nil

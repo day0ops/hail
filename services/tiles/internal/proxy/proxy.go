@@ -97,7 +97,7 @@ type Proxy struct {
 	version string
 
 	maxZoom   atomic.Int32 // -1 until the TileJSON is known
-	onDemand  atomic.Int64 // bytes of stored on-demand entries
+	onDemand  budget
 	slots     chan struct{}
 	brk       breaker
 	warmSrc   source
@@ -111,8 +111,17 @@ type fetcher func(ctx context.Context, escapedPath string) ([]byte, error)
 // client and store everything, client requests are limited, fail fast and
 // store within the budget.
 type source struct {
-	get   fetcher
-	admit func(key string, size int) bool
+	get fetcher
+	// budgeted entries count against OnDemandBudget unless they are warm-set
+	// keys.
+	budgeted bool
+}
+
+// budget is the byte count of stored on-demand entries. It implements
+// cache.Admission.
+type budget struct {
+	limit int64
+	used  atomic.Int64
 }
 
 // breaker opens for a window after consecutive failures.
@@ -179,8 +188,9 @@ func New(cfg Config, c *cache.Cache) (*Proxy, error) {
 	}
 	p := &Proxy{cfg: cfg, cache: c, slots: make(chan struct{}, cfg.OnDemandConcurrency)}
 	p.maxZoom.Store(-1)
+	p.onDemand.limit = cfg.OnDemandBudget
 	p.warmSrc = source{get: p.get}
-	p.demandSrc = source{get: p.demandGet, admit: p.admit}
+	p.demandSrc = source{get: p.demandGet, budgeted: true}
 
 	v, err := c.Get(versionKey)
 	switch {
@@ -194,7 +204,7 @@ func New(cfg Config, c *cache.Cache) (*Proxy, error) {
 	}
 	if err := c.Walk(func(key string, size int64) {
 		if key != tileJSONKey && key != versionKey && !p.isWarm(key) {
-			p.onDemand.Add(size)
+			p.onDemand.used.Add(size)
 		}
 	}); err != nil {
 		return nil, err
@@ -204,22 +214,22 @@ func New(cfg Config, c *cache.Cache) (*Proxy, error) {
 
 func (p *Proxy) isWarm(key string) bool { return p.cfg.IsWarm != nil && p.cfg.IsWarm(key) }
 
-// admit reserves budget for a client-triggered entry, always admitting
-// warm-set keys.
-func (p *Proxy) admit(key string, size int) bool {
-	if p.isWarm(key) {
-		return true
-	}
+// Reserve takes size bytes of the on-demand budget, or returns false when
+// they do not fit.
+func (b *budget) Reserve(size int) bool {
 	for {
-		cur := p.onDemand.Load()
-		if cur+int64(size) > p.cfg.OnDemandBudget {
+		cur := b.used.Load()
+		if cur+int64(size) > b.limit {
 			return false
 		}
-		if p.onDemand.CompareAndSwap(cur, cur+int64(size)) {
+		if b.used.CompareAndSwap(cur, cur+int64(size)) {
 			return true
 		}
 	}
 }
+
+// Release returns size bytes to the on-demand budget.
+func (b *budget) Release(size int) { b.used.Add(-int64(size)) }
 
 // demandGet is the upstream fetch for client requests: it fails fast while
 // the upstream is failing, limits concurrency and applies a short timeout.
@@ -383,11 +393,10 @@ func (p *Proxy) tile(ctx context.Context, z, x, y int, src source) ([]byte, erro
 }
 
 func (p *Proxy) do(key string, src source, fetch func() ([]byte, error)) ([]byte, error) {
-	var admit func(int) bool
-	if src.admit != nil {
-		admit = func(size int) bool { return src.admit(key, size) }
+	if src.budgeted && !p.isWarm(key) {
+		return p.cache.DoWith(key, fetch, &p.onDemand)
 	}
-	return p.cache.DoWith(key, fetch, admit)
+	return p.cache.Do(key, fetch)
 }
 
 // Asset caches a glyph range or sprite file for the warm set by its cache

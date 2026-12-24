@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -385,12 +388,49 @@ func TestOnDemandBudget(t *testing.T) {
 			t.Errorf("%s stored = %v, want %v", key, ok, want)
 		}
 	}
-	if got := p.onDemand.Load(); got != 50 {
+	if got := p.onDemand.used.Load(); got != 50 {
 		t.Errorf("on-demand bytes = %d, want 50 (warm entry excluded)", got)
 	}
 
-	if got := newProxyWith(t, up, dir, mutate).onDemand.Load(); got != 50 {
+	if got := newProxyWith(t, up, dir, mutate).onDemand.used.Load(); got != 50 {
 		t.Errorf("after restart on-demand bytes = %d, want 50", got)
+	}
+}
+
+// TestFailedWritesReturnTheirBudget fails more writes than the budget holds,
+// then checks that a good write is still stored.
+func TestFailedWritesReturnTheirBudget(t *testing.T) {
+	up := newUpstream(t)
+	dir := t.TempDir()
+	p := newProxyWith(t, up, dir, func(c *Config) { c.OnDemandBudget = 60 })
+	if err := p.Bootstrap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h := p.Handler()
+
+	readOnly := filepath.Join(dir, "tiles", "4", "1")
+	if err := os.MkdirAll(readOnly, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(readOnly, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	// Each fake tile body is 25 bytes.
+	for y := range 5 {
+		get(h, fmt.Sprintf("/tiles/v/v1/4/1/%d.pbf", y))
+		if _, ok := p.cache.Size(TileKey(4, 1, y)); ok {
+			t.Fatalf("tile %d was stored although its write must fail", y)
+		}
+	}
+	if got := p.onDemand.used.Load(); got != 0 {
+		t.Errorf("on-demand bytes after failed writes = %d, want 0", got)
+	}
+
+	if rec := get(h, "/tiles/v/v1/3/1/1.pbf"); rec.Code != http.StatusOK {
+		t.Fatalf("good write status = %d, want 200", rec.Code)
+	}
+	if _, ok := p.cache.Size(TileKey(3, 1, 1)); !ok {
+		t.Error("a good write after the failed ones was not stored")
 	}
 }
 
