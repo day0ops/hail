@@ -735,6 +735,7 @@ type otlpTrace struct {
 			} `json:"resource"`
 			ScopeSpans []struct {
 				Spans []struct {
+					Name       string     `json:"name"`
 					Attributes []otlpAttr `json:"attributes"`
 				} `json:"spans"`
 			} `json:"scopeSpans"`
@@ -751,18 +752,19 @@ func attr(attrs []otlpAttr, key string) string {
 	return ""
 }
 
-// matchingService is the waypoint's service.name for matching. Only dispatch
-// calls matching, and dispatch learns of a ride from the RideRequested event,
-// so a matching span in the ride's trace proves the traceparent survived the
-// NATS hop.
-const matchingService = "matching.rideshare.svc.cluster.local"
+// matchingSpan prefixes the name of the waypoint's span for a call to
+// matching. Only dispatch calls matching, and dispatch learns of a ride from the
+// RideRequested event, so that span in the ride's trace proves the traceparent
+// survived the NATS hop.
+const matchingSpan = "matching.rideshare.svc.cluster.local:"
 
 // assertTraceThroughMesh waits for traceID to hold a span from the ingress
-// gateway, one from the namespace waypoint, and one for matching: one trace
-// per ride across the mesh and the async event hop. The gateway reports
-// service.name "ingress.rideshare". Waypoint spans are named after the
-// destination service, so they are identified by the span attribute
-// istio.canonical_service=waypoint instead.
+// gateway, one from the namespace waypoint, and the waypoint's span for
+// matching: one trace per ride across the mesh and the async event hop. The
+// gateway reports service.name "ingress.rideshare". Waypoint spans are
+// identified by the span attribute istio.canonical_service=waypoint and named
+// after the destination service; their service.name differs between Istio
+// versions.
 func assertTraceThroughMesh(t *testing.T, traceID string) {
 	t.Helper()
 	var services []string
@@ -784,10 +786,11 @@ func assertTraceThroughMesh(t *testing.T, traceID string) {
 			name := attr(rs.Resource.Attributes, "service.name")
 			services = append(services, name)
 			ingress = ingress || name == "ingress.rideshare"
-			matching = matching || name == matchingService
 			for _, ss := range rs.ScopeSpans {
 				for _, sp := range ss.Spans {
-					waypoint = waypoint || attr(sp.Attributes, "istio.canonical_service") == "waypoint"
+					fromWaypoint := attr(sp.Attributes, "istio.canonical_service") == "waypoint"
+					waypoint = waypoint || fromWaypoint
+					matching = matching || fromWaypoint && strings.HasPrefix(sp.Name, matchingSpan)
 				}
 			}
 		}
