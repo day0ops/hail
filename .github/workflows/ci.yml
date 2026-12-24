@@ -55,6 +55,19 @@ jobs:
       data_tag: ${{ steps.tag.outputs.data_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Publishing again would replace the images and the chart under a version
+      # people already use.
+      - name: Refuse to publish a release twice
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -qxF "$TAG" <<<"$releases"; then
+            echo "::error::$TAG is already released"
+            exit 1
+          fi
       - id: tag
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
