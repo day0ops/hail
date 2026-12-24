@@ -1,0 +1,222 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  # release.yml dispatches this on the tag it pushes.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs on main queue up instead of publishing at the same time.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: australia-southeast1-docker.pkg.dev
+  IMAGE_PATH: australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt
+  HELM_VERSION: v4.3.3
+  NODE_VERSION: "26"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          install-only: true
+      - run: make lint
+      - run: make test
+      - run: make test-integration
+      - run: helm lint deploy/chart
+
+  # The gate for publishing: every later job needs it, so none runs for a
+  # pull request or another branch.
+  tag:
+    needs: [test]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      data_tag: ${{ steps.tag.outputs.data_tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tag
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="sha-${GITHUB_SHA::12}"
+          fi
+          data_tag="$(hack/data-tag.sh)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "data_tag=$data_tag" >> "$GITHUB_OUTPUT"
+
+  # Each architecture builds on its own runner: preprocessing the map under
+  # emulation is too slow.
+  data-images:
+    needs: [tag]
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write # required for GCP Workload Identity Federation
+    env:
+      TAG: ${{ needs.tag.outputs.data_tag }}
+      ARCH: ${{ matrix.arch }}
+      BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker "$REGISTRY" --quiet
+      - name: Build and push the images that are missing
+        run: |
+          for name in osrm places-data; do
+            image="$IMAGE_PATH/hail-$name"
+            if docker buildx imagetools inspect "$image:$TAG" >/dev/null 2>&1; then
+              echo "$image:$TAG already exists"
+              continue
+            fi
+            make "image-$name" CONTAINER_CLI=docker
+            docker tag "hail-$name:dev" "$image:$TAG-$ARCH"
+            docker push "$image:$TAG-$ARCH"
+          done
+
+  # Written last, so the joined tag only exists when both architectures do.
+  data-manifest:
+    needs: [tag, data-images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # required for GCP Workload Identity Federation
+    env:
+      TAG: ${{ needs.tag.outputs.data_tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker "$REGISTRY" --quiet
+      - name: Join both architectures into one tag
+        run: |
+          for name in osrm places-data; do
+            image="$IMAGE_PATH/hail-$name"
+            if docker buildx imagetools inspect "$image:$TAG" >/dev/null 2>&1; then
+              echo "$image:$TAG already exists"
+              continue
+            fi
+            docker buildx imagetools create -t "$image:$TAG" "$image:$TAG-amd64" "$image:$TAG-arm64"
+          done
+
+  images:
+    needs: [tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write # required for GCP Workload Identity Federation
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker "$REGISTRY" --quiet
+      - run: hack/publish-images.sh "$TAG"
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+
+  chart:
+    needs: [tag, images, data-manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # required for GCP Workload Identity Federation
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker "$REGISTRY" --quiet
+      - run: hack/publish-chart.sh "$TAG"
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+
+  create-release:
+    needs: [tag, chart]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.tag.outputs.tag }}
+      DATA_TAG: ${{ needs.tag.outputs.data_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Create the release with the chart and image addresses
+        run: |
+          {
+            printf '## Helm chart\n\n'
+            echo "- \`oci://$IMAGE_PATH/charts/hail\`, version \`${TAG#v}\`"
+            printf '\n## Images\n\n'
+            for main in services/*/main.go; do
+              echo "- \`$IMAGE_PATH/hail-$(basename "$(dirname "$main")"):$TAG\`"
+            done
+            for name in osrm places-data; do
+              echo "- \`$IMAGE_PATH/hail-$name:$DATA_TAG\`"
+            done
+          } > "$RUNNER_TEMP/notes.md"
+          args=(--title "$TAG" --verify-tag --latest --generate-notes --notes-file "$RUNNER_TEMP/notes.md")
+          # Without this GitHub may compare against an osm-extract tag.
+          if previous="$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null)"; then
+            args+=(--notes-start-tag "$previous")
+          fi
+          gh release create "$TAG" "${args[@]}"
