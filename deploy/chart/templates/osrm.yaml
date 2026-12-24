@@ -30,7 +30,7 @@ spec:
       serviceAccountName: osrm
       containers:
         - name: osrm
-          image: {{ .Values.osrm.image.repository }}:{{ .Values.osrm.image.tag | default .Chart.AppVersion }}
+          image: {{ include "hail.dataImage" (dict "name" "osrm" "image" .Values.osrm.image) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http

@@ -87,10 +87,11 @@ func render(t *testing.T, args ...string) []byte {
 }
 
 // helmTemplate is render for charts that may fail; the error carries helm's
-// stderr.
+// stderr. It sets the data image tags, as every install does.
 func helmTemplate(t *testing.T, args ...string) ([]byte, error) {
 	t.Helper()
-	return helmTemplateChart(t, ".", args...)
+	tags := []string{"--set", "osrm.image.tag=data-test", "--set", "placesData.image.tag=data-test"}
+	return helmTemplateChart(t, ".", append(tags, args...)...)
 }
 
 // helmTemplateChart is helmTemplate for the chart in dir.
@@ -1244,6 +1245,17 @@ type labelSelector struct {
 // when a setting that points at the outside stack is empty.
 func TestOutsideStackSettingsRequired(t *testing.T) {
 	for _, key := range []string{"prometheus.url", "tracing.backend.name"} {
+		_, err := helmTemplate(t, "--set", key+"=")
+		if err == nil || !strings.Contains(err.Error(), key+" is required") {
+			t.Errorf("empty %s: err %v, want %q", key, err, key+" is required")
+		}
+	}
+}
+
+// TestDataImageTagsRequired fails the render, not the image pull, when a data
+// image has no tag, as in a chart installed straight from a checkout.
+func TestDataImageTagsRequired(t *testing.T) {
+	for _, key := range []string{"osrm.image.tag", "placesData.image.tag"} {
 		_, err := helmTemplate(t, "--set", key+"=")
 		if err == nil || !strings.Contains(err.Error(), key+" is required") {
 			t.Errorf("empty %s: err %v, want %q", key, err, key+" is required")

@@ -71,15 +71,15 @@ quoteKey: ""
 osrm:
   image:
     repository: australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt/hail-osrm
-    # Empty means appVersion. The published chart has the data image tag
-    # here (hack/publish-chart.sh).
+    # Required. The published chart has the data image tag here
+    # (hack/publish-chart.sh).
     tag: ""
 
 # The gazetteer data image the places initContainer copies from.
 placesData:
   image:
     repository: australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt/hail-places-data
-    # Empty means appVersion. Set in the published chart like osrm's.
+    # Required. Set in the published chart like osrm's.
     tag: ""
 
 # The places search service (templates/places.yaml, in the app namespace).

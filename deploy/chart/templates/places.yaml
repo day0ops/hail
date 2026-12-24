@@ -35,7 +35,7 @@ spec:
       serviceAccountName: places
       initContainers:
         - name: gazetteer
-          image: {{ .Values.placesData.image.repository }}:{{ .Values.placesData.image.tag | default .Chart.AppVersion }}
+          image: {{ include "hail.dataImage" (dict "name" "placesData" "image" .Values.placesData.image) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["cp", "/data/gazetteer.jsonl", "/gazetteer/gazetteer.jsonl"]
           volumeMounts:

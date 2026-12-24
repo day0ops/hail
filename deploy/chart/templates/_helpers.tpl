@@ -27,6 +27,13 @@ version: {{ .svc.version }}
 {{- end }}
 {{- end -}}
 
+{{/* A data image's reference. Its tag is a content hash, so appVersion can't
+stand in for it. Args: dict name (the values key), image. */}}
+{{- define "hail.dataImage" -}}
+{{- $tag := required (printf "%s.image.tag is required. Only the published chart has it built in. From a checkout, use make up, or set it to the output of hack/data-tag.sh" .name) .image.tag -}}
+{{ .image.repository }}:{{ $tag }}
+{{- end -}}
+
 {{/* A Secret key's existing value, or a random base64 value on first
 install, kept stable on every later upgrade (same idiom as quoteKey).
 Args: ns, name (the Secret), key, length (random char count, default 32). */}}
