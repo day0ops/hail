@@ -148,3 +148,79 @@ func TestDataImagesAreRebuilt(t *testing.T) {
 		}
 	}
 }
+
+// TestUpStopsOnStaleImages checks that up.sh stops before the install when a
+// file that goes into an image changed since make images, and only then.
+func TestUpStopsOnStaleImages(t *testing.T) {
+	const message = "Images are older than the source. Run 'make images' first."
+	s := newSandbox(t)
+	// stale runs up.sh, which in the sandbox never gets past the mesh install.
+	stale := func() bool {
+		t.Helper()
+		out, err := s.run(t, "hack/up.sh")
+		if err == nil {
+			t.Fatalf("up.sh succeeded in the sandbox:\n%s", out)
+		}
+		installed := strings.Contains(s.log(t), "curl ")
+		if got := strings.Contains(out, message); got == installed {
+			t.Fatalf("stale message %t, install started %t:\n%s", got, installed, out)
+		}
+		return !installed
+	}
+
+	if !stale() {
+		t.Error("images without recorded sources were accepted")
+	}
+	// Uncommitted work is part of the build.
+	s.write(t, "pkg/a/a.go", "package a // edited\n")
+	s.write(t, "services/new/main.go", "package main\n")
+	s.makeImages(t)
+	if stale() {
+		t.Fatal("stale right after make images")
+	}
+
+	for _, f := range []string{
+		"pkg/a/a_test.go", "services/tiles/testdata/x.txt", "deploy/chart/values.yaml", "web/src/main.test.tsx",
+		"web/src/routeTree.gen.ts", "web/e2e/x.spec.ts", "docs/a.md", "services/tiles/README.md", "services/web/dist/index.html",
+	} {
+		s.write(t, f, "changed\n")
+		if stale() {
+			t.Errorf("a change to %s made the images stale", f)
+		}
+	}
+	if out, err := s.run(t, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "y"); err != nil {
+		t.Fatalf("commit: %v:\n%s", err, out)
+	}
+	if stale() {
+		t.Error("committing the built sources made the images stale")
+	}
+
+	for _, f := range []string{
+		"go.sum", "pkg/a/a.go", "pkg/b/b.go", "services/tiles/main.go", "deploy/scenarios/s/route.yaml",
+		"images/osrm/Dockerfile", "web/src/main.tsx",
+	} {
+		before, err := os.ReadFile(filepath.Join(s.dir, f))
+		s.write(t, f, "changed again\n")
+		if !stale() {
+			t.Errorf("a change to %s went unnoticed", f)
+		}
+		if err != nil {
+			err = os.Remove(filepath.Join(s.dir, f))
+		} else {
+			err = os.WriteFile(filepath.Join(s.dir, f), before, 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stale() {
+			t.Errorf("still stale after undoing the change to %s", f)
+		}
+	}
+
+	if err := os.Remove(filepath.Join(s.dir, "services/tiles/main.go")); err != nil {
+		t.Fatal(err)
+	}
+	if !stale() {
+		t.Error("a deleted source file went unnoticed")
+	}
+}

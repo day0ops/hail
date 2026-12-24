@@ -29,7 +29,7 @@
 | `make e2e-ui` | Runs the browser tests against the running cluster. |
 | `make e2e-lockdown` | Runs both end-to-end suites with zero-trust applied. |
 
-After a code change, run `make images && make up`. Never run `make e2e` and `make e2e-ui` at the same time, because they book rides as the same riders.
+After a code change, run `make images && make up`. `make up` stops if the images are older than the source. Never run `make e2e` and `make e2e-ui` at the same time, because they book rides as the same riders.
 
 > [!CAUTION]
 > Never upload `web/e2e/test-results`. Its traces can contain a password.

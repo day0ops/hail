@@ -32,13 +32,7 @@ RELEASE=hail
 APP_NS=rideshare
 PROFILE="${PROFILE:-oss}"
 
-# Fail fast instead of waiting out helm's timeout on ImagePullBackOff.
-# Captured first: grep -q under pipefail can SIGPIPE the writer.
-node_images="$("$CONTAINER_CLI" exec "${CLUSTER_NAME}-worker" crictl images 2>/dev/null || true)"
-if [[ "$node_images" != *"kind.local/hail-trip-service"* ]]; then
-  echo "ERROR: no kind.local images in cluster '$CLUSTER_NAME'. Run 'make images' first." >&2
-  exit 1
-fi
+require_local_images
 
 install_mesh
 install_observability

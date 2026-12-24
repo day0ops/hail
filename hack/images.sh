@@ -26,6 +26,10 @@ ensure_cluster
 # up.sh reads it from bin/.image-tag.
 IMAGE_TAG="b$(date +%s)"
 
+# up.sh compares this with the sources it finds. Taken before the build, so
+# an edit made during it counts as newer.
+IMAGE_SOURCES="$(image_sources_hash)"
+
 # The web service embeds the Vite bundle, so it must exist before ko builds.
 build_web() {
   echo "Building the rider web bundle..."
@@ -76,4 +80,5 @@ build_services
 load_data_image hail-osrm:dev image-osrm osrm
 load_data_image hail-places-data:dev image-places-data places-data
 echo "$IMAGE_TAG" > "$BIN_DIR/.image-tag"
+echo "$IMAGE_SOURCES" > "$BIN_DIR/.image-sources"
 echo "Images are loaded into kind cluster '$CLUSTER_NAME'."

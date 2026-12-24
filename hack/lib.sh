@@ -111,6 +111,42 @@ ensure_cluster() {
   kind create cluster --name "$CLUSTER_NAME" --image "$KIND_NODE_IMAGE" --config "$REPO_ROOT/hack/kind.yaml"
 }
 
+# image_sources_hash
+# Prints a hash of the working tree files the images are built from,
+# committed or not. Docs, tests and the chart are left out, and so is the
+# route tree, which `make web` generates. Needs REPO_ROOT.
+image_sources_hash() (
+  cd "$REPO_ROOT" || exit
+  files="$(git -c core.quotePath=off ls-files --cached --others --exclude-standard -- \
+    go.mod go.sum pkg services deploy/scenarios images web \
+    ':!*.md' ':!*_test.go' ':!*/testdata/*' ':!pkg/testutil' ':!*.test.ts' ':!*.test.tsx' \
+    ':!web/e2e' ':!web/src/test' ':!web/eslint.config.js' ':!web/src/routeTree.gen.ts' ':!*.DS_Store' \
+    | LC_ALL=C sort -u | while IFS= read -r f; do if [[ -f "$f" ]]; then echo "$f"; fi; done)"
+  {
+    grep -E '^(OSRM|DEBIAN|BUSYBOX)_IMAGE=' deploy/platform/versions.env
+    echo "$files"
+    git hash-object --stdin-paths <<<"$files"
+  } | git hash-object --stdin
+)
+
+# require_local_images
+# Fails unless the cluster holds images from `make images` built from the
+# current sources. Failing here beats waiting out helm's timeout on
+# ImagePullBackOff. Needs REPO_ROOT.
+require_local_images() {
+  # Captured first: grep -q under pipefail can SIGPIPE the writer.
+  local node_images
+  node_images="$("$CONTAINER_CLI" exec "${CLUSTER_NAME}-worker" crictl images 2>/dev/null || true)"
+  if [[ "$node_images" != *"kind.local/hail-trip-service"* ]]; then
+    echo "ERROR: no kind.local images in cluster '$CLUSTER_NAME'. Run 'make images' first." >&2
+    return 1
+  fi
+  if [[ "$(cat "$REPO_ROOT/bin/.image-sources" 2>/dev/null)" != "$(image_sources_hash)" ]]; then
+    echo "ERROR: Images are older than the source. Run 'make images' first." >&2
+    return 1
+  fi
+}
+
 # check_realm_claim KEYCLOAK_URL USER PASSWORD CLAIM
 # Fails unless a hail-e2e direct-grant token for USER carries CLAIM. Keycloak
 # imports the realm only when it does not exist, so an upgraded cluster keeps
