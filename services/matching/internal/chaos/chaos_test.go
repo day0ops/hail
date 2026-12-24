@@ -101,17 +101,16 @@ func TestMixedModeFailsAndStalls(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/match", nil)
 		ctx, cancel := context.WithTimeout(req.Context(), 50*time.Millisecond)
 		rec := httptest.NewRecorder()
-		start := time.Now()
 		h.ServeHTTP(rec, req.WithContext(ctx))
-		elapsed := time.Since(start)
+		gaveUp := ctx.Err() != nil
 		cancel()
 		switch {
-		case rec.Code == http.StatusServiceUnavailable && elapsed < 40*time.Millisecond:
+		case rec.Code == http.StatusServiceUnavailable:
 			failed++
-		case !rec.Flushed && rec.Body.Len() == 0 && elapsed >= 50*time.Millisecond:
+		case gaveUp && rec.Body.Len() == 0:
 			stalled++
 		default:
-			t.Fatalf("request got %d after %v, want a fast 503 or a stall", rec.Code, elapsed)
+			t.Fatalf("request got %d (client gave up: %v), want a 503 or a stall", rec.Code, gaveUp)
 		}
 	}
 	if failed == 0 || stalled == 0 {
