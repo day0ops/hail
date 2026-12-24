@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { PresenterOnly } from "../ops/PresenterOnly";
 import { ConsoleNoticeProvider } from "./ConsoleNotice";
@@ -18,12 +19,14 @@ export function ConsolePage() {
 }
 
 function Console() {
+  const [resets, setResets] = useState(0);
   return (
     <div className="console__grid">
       <ConsoleNoticeProvider>
-        <ConsoleTopBar />
+        <ConsoleTopBar onReset={() => setResets((n) => n + 1)} />
         <ConsoleMap />
-        <ScenarioRail />
+        {/* A new rail per reset: what it remembers of each scenario is from before it. */}
+        <ScenarioRail key={resets} />
         <EventStrip />
       </ConsoleNoticeProvider>
     </div>

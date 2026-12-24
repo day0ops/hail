@@ -6,6 +6,9 @@ import { getEvidence, getPreflight, listScenarios, type EvidenceView, type Prefl
 /** The scenarios query, which a step's answer also writes to. */
 export const SCENARIOS_KEY = ["ops", "scenarios"] as const;
 
+/** The join code query, which rotating the code also writes to. */
+export const JOIN_CODE_KEY = ["join", "code"] as const;
+
 /** A hung scenarios poll fails here, so old steps do not stand as current. */
 const SCENARIOS_TIMEOUT_MS = 10_000;
 
@@ -60,7 +63,7 @@ export function useConsoleQueries(): ConsoleQueries {
   });
 
   const joinCode = useQuery({
-    queryKey: ["join", "code"],
+    queryKey: JOIN_CODE_KEY,
     queryFn: ({ signal }) => fetchJoinCode(api, AbortSignal.any([signal, AbortSignal.timeout(JOIN_CODE_TIMEOUT_MS)])),
     refetchInterval: 5_000,
   });

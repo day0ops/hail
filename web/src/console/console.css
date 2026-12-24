@@ -1,4 +1,4 @@
-/* Presenter console (/ops): page shell, top bar, fleet map, scenario rail, scenario evidence, event strip, join dialog and preflight pill. */
+/* Presenter console (/ops): page shell, top bar, fleet map, scenario rail, scenario evidence, event strip, join and session dialogs and preflight pill. */
 
 .console__grid {
   position: relative;
@@ -1458,4 +1458,101 @@ button.console__pill {
 
 .console__join-close:hover {
   background: var(--surface-hover);
+}
+
+/* Reset and End session dialogs */
+
+.session {
+  width: 440px;
+  max-width: 100%;
+}
+
+.session__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: var(--weight-bold);
+  line-height: 24px;
+  letter-spacing: -0.2px;
+}
+
+/* Focused by script, to say what changed; it takes no input. */
+.session__title:focus {
+  outline: none;
+}
+
+.session__body {
+  /* Two lines, so the dialog keeps its size when the run starts. */
+  min-height: 42px;
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-base);
+  line-height: 21px;
+}
+
+.session__body:has(+ .session__steps) {
+  min-height: 0;
+}
+
+.session__body--running {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.session__body .spinner {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-width: 2.5px;
+}
+
+.session__elapsed {
+  margin-left: auto;
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session__steps {
+  margin: 14px 0 0;
+  padding: 6px 14px;
+  border: 1px solid var(--box-border);
+  border-radius: var(--radius-card);
+  background: var(--box-bg);
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.session__step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.session__step svg {
+  flex: none;
+  color: var(--ok);
+}
+
+.session__step span:last-child {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.session__step--failed,
+.session__step--failed svg {
+  color: var(--danger);
+}
+
+.session .actions {
+  margin-top: 22px;
+}
+
+.session__danger {
+  background: var(--danger);
+  color: var(--surface-solid);
 }

@@ -15,7 +15,7 @@ HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
   };
   document.addEventListener("keydown", onKey);
   this.open = true;
-  this.querySelector<HTMLElement>("button:not(:disabled), a[href], input")?.focus();
+  this.querySelector<HTMLElement>("button:not(:disabled), a[href], input, [tabindex]")?.focus();
   this.close = () => {
     document.removeEventListener("keydown", onKey);
     this.open = false;

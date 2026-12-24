@@ -5,6 +5,7 @@ import type { JoinCode } from "../api/join";
 import { renderRoutes } from "../test/router";
 import { json } from "../trips/fixtures";
 import type { EvidenceView, PreflightReport } from "./api";
+import { ConsoleNoticeProvider } from "./ConsoleNotice";
 import { ConsoleTopBar } from "./ConsoleTopBar";
 
 const logout = vi.fn(() => Promise.resolve());
@@ -67,7 +68,14 @@ function mockOpsFetch(
 
 function renderTopBar() {
   return renderRoutes("/ops", [
-    { path: "/ops", component: ConsoleTopBar },
+    {
+      path: "/ops",
+      component: () => (
+        <ConsoleNoticeProvider>
+          <ConsoleTopBar onReset={() => {}} />
+        </ConsoleNoticeProvider>
+      ),
+    },
     { path: "/ride", component: () => <p>Ride page</p> },
     { path: "/trips", component: () => <p>Trips page</p> },
   ]);
@@ -271,11 +279,20 @@ describe("ConsoleTopBar", () => {
     expect(router.state.location.pathname).toBe("/trips");
   });
 
-  it("renders Reset and End session disabled, with no scenario step requests", async () => {
+  it.each([
+    ["Reset", "Reset the demo?"],
+    ["End session", "End the session?"],
+  ])("asks before %s, and Cancel sends nothing", async (name, title) => {
     mockOpsFetch(preflightOk);
     renderTopBar();
+    const button = await screen.findByRole("button", { name });
+    await userEvent.click(button);
 
-    expect(await screen.findByRole("button", { name: "Reset" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "End session" })).toBeDisabled();
+    const dialog = screen.getByRole("dialog", { name: title });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
   });
 });

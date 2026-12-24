@@ -1,11 +1,13 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JoinCode } from "../api/join";
 import { renderRoutes } from "../test/router";
 import { json } from "../trips/fixtures";
-import type { EvidenceView, PreflightReport } from "./api";
+import type { EvidenceView, PreflightReport, ScenarioView } from "./api";
 import { ConsolePage } from "./ConsolePage";
+import { resilience } from "./rail/fixtures";
 
 let roles: string[];
 vi.mock("../auth/AuthProvider", () => ({
@@ -34,11 +36,19 @@ const evidence: EvidenceView = {
 const preflight: PreflightReport = { ok: true, checks: [], at: "2026-12-24T10:00:00Z" };
 const joinCode: JoinCode = { code: "J9SGRJ", joinUrl: "https://hail.example.com/join?code=J9SGRJ", guests: 1, cap: 100 };
 
+let listed: ScenarioView[];
+let measured: EvidenceView;
+
 function mockOpsFetch() {
   fetchMock.mockImplementation((input) => {
     const path = String(input);
-    if (path === "/api/ops/scenarios") return Promise.resolve(json([]));
-    if (path === "/api/ops/evidence") return Promise.resolve(json(evidence));
+    if (path === "/api/ops/scenarios") return Promise.resolve(json(listed));
+    if (path === "/api/ops/evidence") return Promise.resolve(json(measured));
+    if (path === "/api/ops/reset") {
+      listed = [resilience()];
+      measured = evidence;
+      return Promise.resolve(json({ durationMs: 18_400, steps: [] }));
+    }
     if (path === "/api/ops/preflight") return Promise.resolve(json(preflight));
     if (path === "/api/join/code") return Promise.resolve(json(joinCode));
     if (path === "/api/query/ops/stream" || path === "/api/ops/feed") return new Promise(() => {});
@@ -56,6 +66,8 @@ function renderConsole() {
 
 beforeEach(() => {
   roles = ["ops"];
+  listed = [];
+  measured = evidence;
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
 });
@@ -84,5 +96,25 @@ describe("ConsolePage", () => {
     expect(document.querySelector('[data-slot="map"]')).toBeInTheDocument();
     expect(document.querySelector('[data-slot="rail"]')).toBeInTheDocument();
     expect(document.querySelector('[data-slot="strip"]')).toBeInTheDocument();
+  });
+
+  it("forgets the last run after a reset", async () => {
+    listed = [resilience({ currentStep: 1 })];
+    measured = { ...evidence, scenarios: { ...evidence.scenarios, matching: { ...evidence.scenarios.matching, searching: 3 } } };
+    mockOpsFetch();
+    renderConsole();
+    const card = () => screen.getByRole("article", { name: "Resilience" });
+    await userEvent.click(await screen.findByRole("button", { name: "Resilience" }));
+    await waitFor(() => expect(within(card()).getByText(/past the threshold/)).toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Reset" }));
+    expect(await screen.findByText("Demo reset in 18.4 s")).toBeInTheDocument();
+
+    const toggle = screen.getByRole("button", { name: "Resilience" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(toggle);
+    await waitFor(() => expect(card().querySelector(".evidence")).toBeInTheDocument());
+    expect(within(card()).queryByText(/recovered|past the threshold/)).not.toBeInTheDocument();
   });
 });

@@ -4,6 +4,8 @@ import { BrandMark } from "../components/BrandMark";
 import { useTheme, type Theme } from "../theme/ThemeProvider";
 import { JoinOverlay } from "./JoinOverlay";
 import { PreflightPill } from "./PreflightPill";
+import { EndSessionDialog } from "./session/EndSessionDialog";
+import { ResetDialog } from "./session/ResetDialog";
 import { useConsoleQueries } from "./useConsoleQueries";
 
 const LINKS = [
@@ -38,13 +40,15 @@ function ThemeSeg({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => v
 /**
  * The presenter console's top bar: brand, live counters (from the console's
  * evidence poll), the preflight pill, the "Join the ride" QR overlay, the
- * (for now disabled) session controls, the theme toggle and the account menu,
- * which is the way back to the rider app.
+ * session controls, the theme toggle and the account menu, which is the way
+ * back to the rider app. onReset runs once the demo has been reset, by either
+ * session control.
  */
-export function ConsoleTopBar() {
+export function ConsoleTopBar({ onReset }: { onReset: () => void }) {
   const { theme, setTheme } = useTheme();
   const { evidence, joinCode } = useConsoleQueries();
-  const [joinOpen, setJoinOpen] = useState(false);
+  const [dialog, setDialog] = useState<"join" | "reset" | "end-session" | null>(null);
+  const close = () => setDialog(null);
 
   // After a failed poll the last answer may be long out of date.
   const counters = evidence.isSuccess ? evidence.data.counters : undefined;
@@ -73,20 +77,22 @@ export function ConsoleTopBar() {
       </div>
       <div className="console__spacer" />
       <PreflightPill />
-      <button type="button" className="console__nbtn console__nbtn--primary" onClick={() => setJoinOpen(true)}>
+      <button type="button" className="console__nbtn console__nbtn--primary" onClick={() => setDialog("join")}>
         Join the ride
       </button>
       <div className="console__vsep" />
-      <button type="button" className="console__nbtn" disabled>
+      <button type="button" className="console__nbtn" onClick={() => setDialog("reset")}>
         Reset
       </button>
-      <button type="button" className="console__nbtn console__nbtn--danger" disabled>
+      <button type="button" className="console__nbtn console__nbtn--danger" onClick={() => setDialog("end-session")}>
         End session
       </button>
       <div className="console__vsep" />
       <ThemeSeg theme={theme} setTheme={setTheme} />
       <AvatarMenu links={LINKS} />
-      {joinOpen && <JoinOverlay onClose={() => setJoinOpen(false)} />}
+      {dialog === "join" && <JoinOverlay onClose={close} />}
+      {dialog === "reset" && <ResetDialog onClose={close} onReset={onReset} />}
+      {dialog === "end-session" && <EndSessionDialog onClose={close} onReset={onReset} />}
     </header>
   );
 }

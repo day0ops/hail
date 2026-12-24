@@ -4,9 +4,7 @@ import { rotateJoinCode } from "../api/join";
 import { Dialog } from "../components/Dialog";
 import { JoinCodeError } from "../ops/JoinCodeError";
 import { JoinQrPanel } from "../ops/JoinQrPanel";
-import { useConsoleQueries } from "./useConsoleQueries";
-
-const JOIN_CODE_KEY = ["join", "code"] as const;
+import { JOIN_CODE_KEY, useConsoleQueries } from "./useConsoleQueries";
 
 /** Modal over the audience join QR, opened from the top bar's "Join the ride" button. */
 export function JoinOverlay({ onClose }: { onClose: () => void }) {

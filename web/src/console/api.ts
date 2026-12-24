@@ -237,18 +237,18 @@ export function getPreflight(api: ApiFetch, signal?: AbortSignal): Promise<Prefl
 }
 
 /** Resets the demo. Throws ResetFailedError on a failed step. */
-export async function resetDemo(api: ApiFetch): Promise<ResetResult> {
+export async function resetDemo(api: ApiFetch, signal?: AbortSignal): Promise<ResetResult> {
   try {
-    return await api<ResetResult>("/api/ops/reset", { method: "POST" });
+    return await api<ResetResult>("/api/ops/reset", { method: "POST", signal });
   } catch (err) {
     throw asResetFailure(err);
   }
 }
 
 /** Ends the session: rotates the join code, deletes every guest, then resets. */
-export async function endSession(api: ApiFetch): Promise<EndSessionResult> {
+export async function endSession(api: ApiFetch, signal?: AbortSignal): Promise<EndSessionResult> {
   try {
-    return await api<EndSessionResult>("/api/ops/end-session", { method: "POST" });
+    return await api<EndSessionResult>("/api/ops/end-session", { method: "POST", signal });
   } catch (err) {
     throw asResetFailure(err);
   }

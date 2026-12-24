@@ -99,6 +99,18 @@ describe("resetDemo", () => {
   });
 });
 
+describe.each([
+  ["resetDemo", resetDemo],
+  ["endSession", endSession],
+])("%s", (_, send) => {
+  it("passes the abort signal on", async () => {
+    fetchMock.mockResolvedValue(json({}));
+    const { signal } = new AbortController();
+    await send(api, signal);
+    expect(fetchMock.mock.calls[0]![1]?.signal).toBe(signal);
+  });
+});
+
 describe("endSession", () => {
   it("posts to end-session and resolves with the result", async () => {
     fetchMock.mockResolvedValue(json({ guestsDeleted: 3, reset: { durationMs: 10, steps: [] } }));

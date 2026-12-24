@@ -3,6 +3,7 @@ import { ApiError } from "../../api/client";
 import { useApi } from "../../api/ApiScope";
 import { stepScenario, type ScenarioOp, type ScenarioView, type StepView } from "../api";
 import { useConsoleNotice, type Notice } from "../ConsoleNotice";
+import { SESSION_KEY, useSessionRunning } from "../session/useSessionRunning";
 import { SCENARIOS_KEY } from "../useConsoleQueries";
 
 const STEP_KEY = ["ops", "step"] as const;
@@ -20,11 +21,11 @@ export interface StepRequest {
 
 /** What a scenario card can do, and what is running. */
 export interface ScenarioActions {
-  /** Sends the request, unless another one is running. */
+  /** Sends the request, unless busy. */
   act: (op: ScenarioOp) => void;
   /** This scenario's running request. */
   running: StepRequest | undefined;
-  /** Any scenario's request is running. The engine applies one at a time and refuses the rest. */
+  /** Any scenario's request, a reset or an end session is running. The engine runs one at a time and refuses steps meanwhile. */
   busy: boolean;
 }
 
@@ -122,14 +123,15 @@ export function useScenarioActions(scenario: ScenarioView): ScenarioActions {
   });
 
   const request = useRunningStep();
+  const sessionRunning = useSessionRunning();
 
   const act = (op: ScenarioOp) => {
     // Read from the cache: a second click can land before the first has rendered.
-    if (client.isMutating({ mutationKey: STEP_KEY }) > 0) return;
+    if (client.isMutating({ mutationKey: STEP_KEY }) + client.isMutating({ mutationKey: SESSION_KEY }) > 0) return;
     const { name, title, steps, currentStep } = scenario;
     const label = steps[op === "next" ? currentStep : currentStep - 1]?.label ?? "";
     mutate({ name, title, op, label });
   };
 
-  return { act, running: request?.name === scenario.name ? request : undefined, busy: request !== undefined };
+  return { act, running: request?.name === scenario.name ? request : undefined, busy: request !== undefined || sessionRunning };
 }
