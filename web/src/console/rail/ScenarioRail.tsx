@@ -1,7 +1,14 @@
 import { useState } from "react";
 import type { ScenarioView } from "../api";
+import { EvidenceWidget } from "../evidence/EvidenceWidget";
+import { NEW_RUN, useRuns } from "../evidence/runs";
+import { QuotesGlance } from "../evidence/QuotesSplit";
 import { useConsoleQueries } from "../useConsoleQueries";
 import { ScenarioCard } from "./ScenarioCard";
+import { useRunningStep } from "./useScenarioActions";
+
+/** The evidence that splits quotes by pricing version, which a collapsed card shows as a bar. */
+const QUOTE_EVIDENCE = ["quotes", "quotesByTier"];
 
 /** The order the demo tells its story in; ops-api lists scenarios by name. */
 const DEMO_ORDER = ["zero-trust", "pricing-canary", "identity-routing", "dispatch-mirror", "fault-injection", "resilience", "egress-control", "replay"];
@@ -14,10 +21,14 @@ function inDemoOrder(scenarios: ScenarioView[]): ScenarioView[] {
 
 /** The console's right rail: one card per scenario, at most one of them expanded. */
 export function ScenarioRail() {
-  const { scenarios } = useConsoleQueries();
+  const { scenarios, evidence } = useConsoleQueries();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const running = useRunningStep();
 
   const { data } = scenarios;
+  // After a failed poll the last answer may be long out of date.
+  const live = evidence.isSuccess ? evidence.data : undefined;
+  const runs = useRuns(data ?? [], running?.op === "next" ? running.name : undefined, live);
   return (
     <aside className="console__rail" data-slot="rail" aria-labelledby="scenarios-label">
       <div className="rail__head">
@@ -40,6 +51,8 @@ export function ScenarioRail() {
               expanded={expanded === scenario.name}
               onExpand={() => setExpanded(scenario.name)}
               onCollapse={() => setExpanded(null)}
+              evidence={<EvidenceWidget scenario={scenario} evidence={live} run={runs[scenario.name] ?? NEW_RUN} />}
+              glance={QUOTE_EVIDENCE.includes(scenario.evidence) && <QuotesGlance quotes={live?.scenarios.quotes} />}
             />
           ))}
         </div>

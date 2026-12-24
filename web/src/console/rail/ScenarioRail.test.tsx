@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryWrapper } from "../../test/query";
 import { json } from "../../trips/fixtures";
-import type { ScenarioView } from "../api";
+import type { EvidenceView, ScenarioView } from "../api";
 import { ConsoleNoticeProvider } from "../ConsoleNotice";
+import { evidence, LOCKED, OPEN } from "../evidence/fixtures";
 import { canary, identity, replay, resilience, zeroTrust } from "./fixtures";
 import { ScenarioCard } from "./ScenarioCard";
 import { ScenarioRail } from "./ScenarioRail";
@@ -14,11 +15,16 @@ const fetchMock = vi.fn<typeof fetch>();
 
 /** What GET /scenarios answers. */
 let listed: () => Promise<Response>;
+/** What GET /evidence answers; nothing until a test sets it. */
+let measured: () => Promise<Response>;
 /** What a step request answers. */
 let stepped: (path: string) => Promise<Response>;
 
 const list = (...views: ScenarioView[]) => {
   listed = () => Promise.resolve(json(views));
+};
+const measure = (view: EvidenceView) => {
+  measured = () => Promise.resolve(json(view));
 };
 const answer = (body: unknown, status = 200) => {
   stepped = () => Promise.resolve(json(body, status));
@@ -54,9 +60,11 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
+  measured = () => new Promise(() => {});
   fetchMock.mockImplementation((input, init) => {
     const path = String(input);
     if (init?.method === "POST") return stepped(path);
+    if (path === "/api/ops/evidence") return measured();
     return path === "/api/ops/scenarios" ? listed() : new Promise(() => {});
   });
 });
@@ -416,6 +424,70 @@ describe("failed steps", () => {
     await user().click(button("Pricing canary", "Revert"));
 
     expect(await screen.findByRole("status")).toHaveTextContent(/^Pricing canary · Revert failedno answer from the server$/);
+  });
+});
+
+describe("evidence", () => {
+  const bar = (title: string) => card(title).querySelector(".scenario__glance");
+  const struck = () => [...card("Zero-trust lock-down").querySelectorAll("s")].map((s) => s.textContent);
+
+  it("shows the split as a thin bar on active collapsed quote cards only", async () => {
+    list(canary({ currentStep: 2 }), identity(), zeroTrust({ currentStep: 1 }));
+    measure(evidence({ quotes: { v1: 79, v2: 21 } }));
+    renderRail();
+    await waitFor(() => expect(bar("Pricing canary")).toHaveTextContent("Quotes in the last minute: v1 79%, v2 21%"));
+    expect(bar("Identity routing")).toBeNull();
+    expect(bar("Zero-trust lock-down")).toBeNull();
+
+    await user().click(toggle("Pricing canary"));
+    expect(bar("Pricing canary")).toBeNull();
+    expect(card("Pricing canary")).toHaveTextContent("v1 79% · 79");
+  });
+
+  it("keeps the first attack's results while the card is collapsed, and forgets them on a revert", async () => {
+    list(zeroTrust());
+    measure(evidence());
+    const attack = deferred<Response>();
+    stepped = () => attack.promise;
+    renderRail();
+    await findCard("Zero-trust lock-down");
+    await poll();
+    fireEvent.click(button("Zero-trust lock-down", "Start"));
+    measure(evidence({ probes: OPEN }));
+    await poll();
+    expect(card("Zero-trust lock-down")).toHaveTextContent("Got through: 200");
+    await act(async () => attack.resolve(json(zeroTrust({ currentStep: 1 }))));
+
+    await user().click(toggle("Zero-trust lock-down"));
+    list(zeroTrust({ currentStep: 3 }));
+    measure(evidence({ probes: LOCKED }));
+    await poll();
+    await user().click(toggle("Zero-trust lock-down"));
+    expect(struck()).toEqual(["200", "200", "5 events"]);
+
+    list(zeroTrust());
+    await poll();
+    list(zeroTrust({ currentStep: 3 }));
+    await poll();
+    expect(struck()).toEqual([]);
+  });
+
+  it("drops the numbers when a poll fails, and shows them again when one succeeds", async () => {
+    list(canary({ currentStep: 2 }));
+    measure(evidence({ quotes: { v1: 79, v2: 21 } }));
+    renderRail();
+    await findCard("Pricing canary");
+    await user().click(toggle("Pricing canary"));
+    await waitFor(() => expect(card("Pricing canary")).toHaveTextContent("v1 79% · 79"));
+
+    measured = () => Promise.resolve(json(errorBody("internal"), 500));
+    await poll();
+    expect(card("Pricing canary")).toHaveTextContent("No live numbers, retrying…");
+    expect(card("Pricing canary")).not.toHaveTextContent("79%");
+
+    measure(evidence({ quotes: { v1: 1, v2: 1 } }));
+    await poll();
+    expect(card("Pricing canary")).toHaveTextContent("v1 50% · 1");
   });
 });
 

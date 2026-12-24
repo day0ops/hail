@@ -37,6 +37,15 @@ export function useScenarioTitles(): (names: string[]) => string {
   };
 }
 
+/** The step request that is running, whichever scenario it is for. */
+export function useRunningStep(): StepRequest | undefined {
+  const [request] = useMutationState({
+    filters: { mutationKey: STEP_KEY, status: "pending" },
+    select: (mutation) => mutation.state.variables as StepRequest,
+  });
+  return request;
+}
+
 /** Puts one scenario's new state in the cache, and what it now blocks or frees. */
 async function storeView(client: QueryClient, view: ScenarioView): Promise<void> {
   // A poll that read the old step must not put it back.
@@ -112,10 +121,7 @@ export function useScenarioActions(scenario: ScenarioView): ScenarioActions {
     },
   });
 
-  const [request] = useMutationState({
-    filters: { mutationKey: STEP_KEY, status: "pending" },
-    select: (mutation) => mutation.state.variables as StepRequest,
-  });
+  const request = useRunningStep();
 
   const act = (op: ScenarioOp) => {
     // Read from the cache: a second click can land before the first has rendered.

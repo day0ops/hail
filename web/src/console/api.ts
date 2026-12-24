@@ -208,8 +208,8 @@ export function stepScenario(api: ApiFetch, name: string, op: ScenarioOp, signal
 }
 
 /** The console's live evidence snapshot. */
-export function getEvidence(api: ApiFetch): Promise<EvidenceView> {
-  return api<EvidenceView>("/api/ops/evidence");
+export function getEvidence(api: ApiFetch, signal?: AbortSignal): Promise<EvidenceView> {
+  return api<EvidenceView>("/api/ops/evidence", { signal });
 }
 
 /** The server-side preflight report. */

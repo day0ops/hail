@@ -16,6 +16,8 @@ interface ScenarioCardProps {
   onCollapse: () => void;
   /** The scenario's evidence widget, shown while the card is expanded. */
   evidence?: ReactNode;
+  /** The evidence at a glance, shown while the scenario is active and the card collapsed. */
+  glance?: ReactNode;
 }
 
 /** The scenario's main action: its next step, else a rerun of the last step's action. */
@@ -31,7 +33,7 @@ function mainAction({ currentStep, steps }: ScenarioView): { op: ScenarioOp; lab
  * a button for the next one; expanded, it adds the stepper, every action, the
  * evidence and the applied YAML. A scenario in an unknown state offers only a revert.
  */
-export function ScenarioCard({ scenario, expanded, onExpand, onCollapse, evidence }: ScenarioCardProps) {
+export function ScenarioCard({ scenario, expanded, onExpand, onCollapse, evidence, glance }: ScenarioCardProps) {
   const { act, running, busy } = useScenarioActions(scenario);
   const titles = useScenarioTitles();
   const id = useId();
@@ -118,6 +120,8 @@ export function ScenarioCard({ scenario, expanded, onExpand, onCollapse, evidenc
         {!open && main?.op === "next" && actionButton("next", main.label, active ? "scenario__btn--go" : "", blocked)}
         {!open && active && !unknown && <Chevron />}
       </div>
+
+      {!open && active && !unknown && glance}
 
       {unknown && <div className="scenario__actions">{actionButton("revert", "Revert scenario", "scenario__btn--go")}</div>}
 

@@ -9,6 +9,9 @@ export const SCENARIOS_KEY = ["ops", "scenarios"] as const;
 /** A hung scenarios poll fails here, so old steps do not stand as current. */
 const SCENARIOS_TIMEOUT_MS = 10_000;
 
+/** ops-api answers from memory. A hung poll fails here, so old numbers do not stand as live. */
+const EVIDENCE_TIMEOUT_MS = 3_000;
+
 /** ops-api answers within its 3 s check timeout; past this the poll counts as failed. */
 const PREFLIGHT_TIMEOUT_MS = 10_000;
 
@@ -41,7 +44,7 @@ export function useConsoleQueries(): ConsoleQueries {
 
   const evidence = useQuery({
     queryKey: ["ops", "evidence"],
-    queryFn: () => getEvidence(api),
+    queryFn: ({ signal }) => getEvidence(api, AbortSignal.any([signal, AbortSignal.timeout(EVIDENCE_TIMEOUT_MS)])),
     refetchInterval: 1_000,
   });
 

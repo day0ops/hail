@@ -21,6 +21,7 @@ export const canary = (over?: Partial<ScenarioView>) =>
 /** Identity routing: one step, excluded by the canary. */
 export const identity = (over?: Partial<ScenarioView>) =>
   view("identity-routing", "Identity routing", "Beta riders get pricing v2", [step("Beta riders to v2", "kind: HTTPRoute\n")], {
+    evidence: "quotesByTier",
     excludes: ["pricing-canary"],
     ...over,
   });
@@ -32,13 +33,16 @@ export const zeroTrust = (over?: Partial<ScenarioView>) =>
     "Zero-trust lock-down",
     "Rogue pod attacks, lock down, attack again",
     [step("Attack (open)", "", "rogue-probe"), step("Lock down", "kind: AuthorizationPolicy\n", undefined, true), step("Attack again", "", "rogue-probe")],
-    over,
+    { evidence: "probes", ...over },
   );
 
 /** Replay: one step that is only an action. */
 export const replay = (over?: Partial<ScenarioView>) =>
-  view("replay", "Replay read model", "Kill the query service and rebuild", [step("Kill query service", "", "kill-query-service")], over);
+  view("replay", "Replay read model", "Kill the query service and rebuild", [step("Kill query service", "", "kill-query-service")], { evidence: "replay", ...over });
 
 /** Resilience: a step that is only an action, then one whose label already says "Apply". */
 export const resilience = (over?: Partial<ScenarioView>) =>
-  view("resilience", "Resilience", "Break one replica, then retries", [step("Break one replica", "", "chaos-on"), step("Apply retries", "kind: VirtualService\n")], over);
+  view("resilience", "Resilience", "Break one replica, then retries", [step("Break one replica", "", "chaos-on"), step("Apply retries", "kind: VirtualService\n")], {
+    evidence: "matching",
+    ...over,
+  });

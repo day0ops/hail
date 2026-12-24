@@ -1,4 +1,4 @@
-/* Presenter console (/ops): page shell, top bar, fleet map, scenario rail, join dialog and preflight pill. */
+/* Presenter console (/ops): page shell, top bar, fleet map, scenario rail, scenario evidence, join dialog and preflight pill. */
 
 .console__grid {
   position: relative;
@@ -725,6 +725,252 @@ button.console__pill {
   min-width: 0;
   padding-top: 2px;
   overflow-wrap: anywhere;
+}
+
+/* Scenario evidence. Values change every second, so nothing here may resize with them. */
+
+.evidence {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--box-border);
+  border-radius: 12px;
+  background: var(--box-bg);
+}
+
+/* Not on the whole box: Inter's tabular figures also widen hyphens. */
+.split__legend,
+.tiers__row b,
+.stat__value,
+.probe__first,
+.evidence__chip {
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence__caption {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.evidence__stale {
+  color: var(--pending);
+}
+
+.evidence :is(ul, dl, dd) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.split {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--track);
+}
+
+.split i:first-child {
+  background: var(--text-muted);
+  opacity: 0.5;
+}
+
+.split i:last-child {
+  background: var(--accent);
+}
+
+/* The evidence box is close to --track in Night, which would hide an empty bar. */
+.evidence .split {
+  background: var(--rail);
+}
+
+.split--thin {
+  height: 5px;
+  border-radius: 3px;
+}
+
+.scenario__glance {
+  margin-top: 9px;
+}
+
+.split__legend {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.split__legend b {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+.tiers__row {
+  display: grid;
+  grid-template-columns: 70px 1fr 74px;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.tiers__row + .tiers__row {
+  margin-top: 6px;
+}
+
+.tiers__row b {
+  text-align: right;
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.stat {
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface-inset);
+}
+
+:root[data-theme="soft"] .stat {
+  background: var(--surface-solid);
+}
+
+.stat--wide {
+  grid-column: 1 / -1;
+}
+
+.stat dt {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-wrap: balance;
+}
+
+.stat__value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  height: 24px;
+  font-size: 19px;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.4px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.stat__value small {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+}
+
+.stat__value svg {
+  flex: none;
+  align-self: center;
+}
+
+.stat__value--bad {
+  color: var(--danger);
+}
+
+.stat__value--ok {
+  color: var(--ok);
+}
+
+.probe {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  font-size: 12.5px;
+}
+
+.probe:first-child {
+  padding-top: 0;
+}
+
+.probe:last-child {
+  padding-bottom: 0;
+}
+
+.probe + .probe {
+  border-top: 1px solid var(--border);
+}
+
+.probe__name {
+  flex: 1;
+  min-width: 0;
+}
+
+.probe__name small {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.probe__first {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.evidence__chip {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.evidence__chip--denied {
+  --tone: var(--danger);
+}
+
+/* An attack that got through is not good news, so it is not green. */
+.evidence__chip--allowed {
+  --tone: var(--pending);
+}
+
+.evidence__chip--ok {
+  --tone: var(--ok);
+}
+
+.evidence__chip:is(.evidence__chip--denied, .evidence__chip--allowed, .evidence__chip--ok) {
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
+  color: var(--tone);
+}
+
+/* Soft's tones are too light for small text on their own tint. */
+:root[data-theme="soft"] .evidence__chip:is(.evidence__chip--denied, .evidence__chip--allowed, .evidence__chip--ok) {
+  color: color-mix(in srgb, var(--tone) 70%, var(--text));
+}
+
+/* As tall as the numbers that replace it. */
+.replay {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}
+
+.replay .spinner {
+  width: 16px;
+  height: 16px;
+  border-width: 2.5px;
 }
 
 /* Applied YAML */

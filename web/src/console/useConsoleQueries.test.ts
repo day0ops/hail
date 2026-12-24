@@ -41,17 +41,20 @@ describe("useConsoleQueries", () => {
     unmount();
   });
 
-  it("fails a preflight poll that never answers, so an old result does not stand as current", async () => {
+  it.each([
+    ["preflight", "/api/ops/preflight"],
+    ["evidence", "/api/ops/evidence"],
+  ] as const)("fails a %s poll that never answers, so an old result does not stand as current", async (query, path) => {
     const timeout = new AbortController();
     vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
     const { result, unmount } = renderHook(() => useConsoleQueries(), { wrapper: queryWrapper() });
     await act(() => vi.advanceTimersByTimeAsync(10));
-    expect(result.current.preflight.isSuccess).toBe(true);
+    expect(result.current[query].isSuccess).toBe(true);
 
     fetchMock.mockImplementation(
       (input, init) =>
         new Promise((resolve, reject) => {
-          if (String(input) !== "/api/ops/preflight") resolve(json(BODIES[String(input)]));
+          if (String(input) !== path) resolve(json(BODIES[String(input)]));
           else init?.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")));
         }),
     );
@@ -59,7 +62,7 @@ describe("useConsoleQueries", () => {
     timeout.abort();
     await act(() => vi.advanceTimersByTimeAsync(10));
 
-    expect(result.current.preflight.isError).toBe(true);
+    expect(result.current[query].isError).toBe(true);
     unmount();
   });
 
