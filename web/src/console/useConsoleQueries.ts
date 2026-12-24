@@ -3,6 +3,12 @@ import { useApi } from "../api/ApiScope";
 import { fetchJoinCode, type JoinCode } from "../api/join";
 import { getEvidence, getPreflight, listScenarios, type EvidenceView, type PreflightReport, type ScenarioView } from "./api";
 
+/** The scenarios query, which a step's answer also writes to. */
+export const SCENARIOS_KEY = ["ops", "scenarios"] as const;
+
+/** A hung scenarios poll fails here, so old steps do not stand as current. */
+const SCENARIOS_TIMEOUT_MS = 10_000;
+
 /** ops-api answers within its 3 s check timeout; past this the poll counts as failed. */
 const PREFLIGHT_TIMEOUT_MS = 10_000;
 
@@ -28,8 +34,8 @@ export function useConsoleQueries(): ConsoleQueries {
   const api = useApi();
 
   const scenarios = useQuery({
-    queryKey: ["ops", "scenarios"],
-    queryFn: () => listScenarios(api),
+    queryKey: SCENARIOS_KEY,
+    queryFn: ({ signal }) => listScenarios(api, AbortSignal.any([signal, AbortSignal.timeout(SCENARIOS_TIMEOUT_MS)])),
     refetchInterval: 2_000,
   });
 

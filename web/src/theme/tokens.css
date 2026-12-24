@@ -3,6 +3,7 @@
    the panel shadow is lighter than the mockup's, which assumed a dark map. */
 :root {
   --font-sans: "Inter Variable", -apple-system, "SF Pro Display", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 
   --text-label: 11px;
   --text-sm: 13px;
@@ -80,6 +81,11 @@
   --pin-ring: #14171c;
   --rail: rgba(255, 255, 255, 0.2);
   --console-rail-bg: #0e1319;
+  --code-bg: #080b0f;
+  --code-border: #1f2731;
+  --code-text: #9aa4b2;
+  --code-key: #7cc4ff;
+  --code-value: #c6ff3d;
   /* Unselected rating star: at least 3:1 against the panel (WCAG 1.4.11). */
   --star-empty: rgba(255, 255, 255, 0.4);
   /* Guest riders and idle cars on the console's always-light map: same values in both themes. */
@@ -144,6 +150,11 @@
   --pin-ring: #ffffff;
   --rail: #d8d0c3;
   --console-rail-bg: var(--bg);
+  --code-bg: #1d1b16;
+  --code-border: transparent;
+  --code-text: #cfc8bb;
+  --code-key: #8fd0ff;
+  --code-value: #b5a8ff;
   /* Unselected rating star: at least 3:1 against the panel (WCAG 1.4.11). */
   --star-empty: #968a77;
   /* Same values as Night's: the map, and what these mark on it, don't change with theme. */

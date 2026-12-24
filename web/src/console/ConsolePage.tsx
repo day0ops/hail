@@ -3,6 +3,7 @@ import { PresenterOnly } from "../ops/PresenterOnly";
 import { ConsoleNoticeProvider } from "./ConsoleNotice";
 import { ConsoleTopBar } from "./ConsoleTopBar";
 import { ConsoleMap } from "./map/ConsoleMap";
+import { ScenarioRail } from "./rail/ScenarioRail";
 
 /**
  * The presenter console at /ops: a top bar over a grid with `map`, `rail`
@@ -21,7 +22,7 @@ function Console() {
       <ConsoleNoticeProvider>
         <ConsoleTopBar />
         <ConsoleMap />
-        <aside className="console__rail" data-slot="rail" />
+        <ScenarioRail />
         <div className="console__strip" data-slot="strip" />
       </ConsoleNoticeProvider>
     </div>

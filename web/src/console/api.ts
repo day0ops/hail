@@ -7,6 +7,8 @@ export interface StepView {
   label: string;
   action?: string;
   manifests: string;
+  /** The step's request returns only once the mesh denies its verify probes. */
+  verified: boolean;
 }
 
 /**
@@ -193,13 +195,16 @@ export interface FeedItem {
 }
 
 /** Every scenario with its current step. */
-export function listScenarios(api: ApiFetch): Promise<ScenarioView[]> {
-  return api<ScenarioView[]>("/api/ops/scenarios");
+export function listScenarios(api: ApiFetch, signal?: AbortSignal): Promise<ScenarioView[]> {
+  return api<ScenarioView[]>("/api/ops/scenarios", { signal });
 }
 
-/** Steps a scenario forward, reverts it, or reruns its current step's action. */
-export function stepScenario(api: ApiFetch, name: string, op: "next" | "revert" | "rerun"): Promise<ScenarioView> {
-  return api<ScenarioView>(`/api/ops/scenarios/${encodeURIComponent(name)}/${op}`, { method: "POST" });
+/** What a step request does: apply the next step, revert the scenario, or rerun the current step's action. */
+export type ScenarioOp = "next" | "revert" | "rerun";
+
+/** Runs op on a scenario and returns its new state. */
+export function stepScenario(api: ApiFetch, name: string, op: ScenarioOp, signal?: AbortSignal): Promise<ScenarioView> {
+  return api<ScenarioView>(`/api/ops/scenarios/${encodeURIComponent(name)}/${op}`, { method: "POST", signal });
 }
 
 /** The console's live evidence snapshot. */

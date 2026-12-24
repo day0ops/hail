@@ -2,8 +2,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 
-// jsdom does not implement scrolling; the router calls it on navigation.
+// jsdom does not implement scrolling: the router scrolls on navigation, the scenario rail to an expanded card.
 window.scrollTo = vi.fn();
+Element.prototype.scrollIntoView = vi.fn();
 
 // jsdom has <dialog> but not its modal behaviour. This covers what the app
 // relies on: focus moves in and back out, and Escape asks to cancel.
