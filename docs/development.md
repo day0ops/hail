@@ -128,4 +128,6 @@ It pushes the next `v*` tag and starts `ci` on it, which tests again, publishes 
 | The same, but `main` has newer commits | Run `ci` on the tag, such as `gh workflow run ci.yml --ref v0.1.1`. |
 | `ci` can't pass on the tag, because the code needs a fix | Fix it on `main` and run `release` again. That version is skipped. |
 
+After a release, put the new version in `README.md` and `docs/cloud-install.md`.
+
 `ci` refuses a tag that already has a GitHub release, so a published version never changes.
