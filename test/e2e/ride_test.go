@@ -335,8 +335,9 @@ var (
 const idleDriverNearPickupTimeout = 90 * time.Second
 
 // idleDriverRadiusMeters is how close an idle driver must be to pickup,
-// straight line, before booking proceeds.
-const idleDriverRadiusMeters = 2000.0
+// straight line, before booking proceeds. With a fleet of 20, a smaller circle
+// is often empty for minutes.
+const idleDriverRadiusMeters = 4000.0
 
 // pickupRoadFactor is the assumed worst-case ratio of road distance to
 // straight-line distance for a driver gated by idleDriverRadiusMeters:

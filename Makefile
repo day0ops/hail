@@ -110,7 +110,7 @@ reset:
 # still fails through a bounded internal wait (and its own t.Cleanup)
 # rather than go test's own timeout killing the process first.
 e2e:
-	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 90m
+	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 120m
 
 # Needs `make up`; drives the browser with Playwright on desktop and phone
 # viewports in both themes: booking a ride to completion, trip history, guest
