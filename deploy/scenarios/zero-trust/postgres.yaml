@@ -14,9 +14,9 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/history-service
-              - cluster.local/ns/{{ .InfraNamespace }}/sa/keycloak
-              - cluster.local/ns/{{ .InfraNamespace }}/sa/history-db-init
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/history-service
+              - {{ .TrustDomain }}/ns/{{ .InfraNamespace }}/sa/keycloak
+              - {{ .TrustDomain }}/ns/{{ .InfraNamespace }}/sa/history-db-init
       to:
         - operation:
             ports: ["5432"]

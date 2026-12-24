@@ -76,7 +76,7 @@ func TestRenderSubstitutesVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	v := scenarios.Vars{AppNamespace: "app-ns", InfraNamespace: "infra-ns", PrometheusPrincipal: "cluster.local/ns/obs/sa/prom"}
+	v := scenarios.Vars{AppNamespace: "app-ns", InfraNamespace: "infra-ns", TrustDomain: "east.local", PrometheusPrincipal: "east.local/ns/obs/sa/prom"}
 	objs, err := list[0].Render(1, v)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -95,7 +95,7 @@ func TestRenderSubstitutesVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Manifests: %v", err)
 	}
-	for _, want := range []string{"cluster.local/ns/app-ns/sa/ingress", "cluster.local/ns/obs/sa/prom"} {
+	for _, want := range []string{"east.local/ns/app-ns/sa/ingress", "east.local/ns/obs/sa/prom"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Manifests: principal %s not substituted:\n%s", want, text)
 		}
@@ -117,6 +117,35 @@ func TestEmbeddedScenariosLoad(t *testing.T) {
 	want := "dispatch-mirror,egress-control,fault-injection,identity-routing,pricing-canary,replay,resilience,zero-trust"
 	if got := strings.Join(names, ","); got != want {
 		t.Fatalf("Load(FS): got %s, want %s", got, want)
+	}
+}
+
+// TestManifestsUseTrustDomain fails if a real scenario manifest hardcodes
+// an identity's trust domain.
+func TestManifestsUseTrustDomain(t *testing.T) {
+	list, err := scenarios.Load(scenarios.FS)
+	if err != nil {
+		t.Fatalf("Load(FS): %v", err)
+	}
+	v := scenarios.Vars{
+		AppNamespace:        "app",
+		InfraNamespace:      "infra",
+		EgressNamespace:     "egress",
+		ExternalNamespace:   "external",
+		TrustDomain:         "east.local",
+		PrometheusPrincipal: "east.local/ns/observability/sa/prometheus",
+	}
+	for _, s := range list {
+		for step := range s.Steps {
+			// Every manifest is applied by some step, so this covers all files.
+			text, err := s.Manifests(step+1, v)
+			if err != nil {
+				t.Fatalf("%s step %d: %v", s.Name, step+1, err)
+			}
+			if strings.Contains(text, "cluster.local/ns/") {
+				t.Errorf("%s step %d applies a cluster.local principal", s.Name, step+1)
+			}
+		}
 	}
 }
 

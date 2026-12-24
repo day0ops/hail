@@ -14,7 +14,7 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/waypoint
     - from:
         - source:
             principals:
@@ -46,4 +46,4 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/trip-service

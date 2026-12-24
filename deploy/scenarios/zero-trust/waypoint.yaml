@@ -17,24 +17,24 @@ spec:
     - from:
         - source:
             notPrincipals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
-              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ingress
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/trip-service
       when:
         - key: request.headers[x-rider-id]
           values: ["*"]
     - from:
         - source:
             notPrincipals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
-              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ingress
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/trip-service
       when:
         - key: request.headers[x-rider-tier]
           values: ["*"]
     - from:
         - source:
             notPrincipals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
-              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ingress
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/trip-service
       when:
         - key: request.headers[x-rider-guest]
           values: ["*"]

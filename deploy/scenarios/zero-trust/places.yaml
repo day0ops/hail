@@ -15,7 +15,7 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/waypoint
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -34,4 +34,4 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ingress

@@ -71,6 +71,9 @@ type Step struct {
 // fields, e.g. {{ .AppNamespace }}.
 type Vars struct {
 	AppNamespace, InfraNamespace, EgressNamespace, ExternalNamespace string
+	// TrustDomain is the mesh's trust domain, the first segment of every
+	// principal a manifest names.
+	TrustDomain string
 	// PrometheusPrincipal is the SPIFFE principal of the Prometheus server
 	// that scrapes the services' metrics port.
 	PrometheusPrincipal string
@@ -92,6 +95,7 @@ var validationVars = Vars{
 	InfraNamespace:      "infra",
 	EgressNamespace:     "egress",
 	ExternalNamespace:   "external",
+	TrustDomain:         "cluster.local",
 	PrometheusPrincipal: "cluster.local/ns/observability/sa/prometheus",
 }
 

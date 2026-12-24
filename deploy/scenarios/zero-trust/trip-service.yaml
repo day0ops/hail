@@ -14,7 +14,7 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/waypoint
     - from:
         - source:
             principals:
@@ -42,21 +42,21 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ingress
       to:
         - operation:
             paths: ["/quotes", "/rides", "/rides/{*}/cancel"]
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/dispatch
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/dispatch
       to:
         - operation:
             paths: ["/rides/{*}/assign", "/rides/{*}/no-driver"]
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/driver-simulator
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/driver-simulator
       to:
         - operation:
             paths: ["/rides/{*}/arrive", "/rides/{*}/start", "/rides/{*}/complete"]

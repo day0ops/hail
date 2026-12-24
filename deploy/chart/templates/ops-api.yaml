@@ -112,11 +112,11 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .Release.Namespace }}/sa/ingress
+              - {{ include "hail.principal" (dict "root" $ "ns" .Release.Namespace "sa" "ingress") }}
     - from:
         - source:
             principals:
-              - {{ .Values.prometheus.principal }}
+              - {{ include "hail.prometheusPrincipal" $ }}
       to:
         - operation:
             ports: ["9102"]

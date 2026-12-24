@@ -17,16 +17,16 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
-              - cluster.local/ns/{{ .AppNamespace }}/sa/join
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ingress
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/join
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ops-api
       to:
         - operation:
             ports: ["8080"]
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .InfraNamespace }}/sa/keycloak
+              - {{ .TrustDomain }}/ns/{{ .InfraNamespace }}/sa/keycloak
       to:
         - operation:
             ports: ["7800", "57800"]

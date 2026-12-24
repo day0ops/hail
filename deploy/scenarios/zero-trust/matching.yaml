@@ -15,7 +15,7 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/waypoint
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/waypoint
     - from:
         - source:
             principals:
@@ -26,7 +26,7 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ops-api
       to:
         - operation:
             ports: ["9090"]
@@ -55,7 +55,7 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/dispatch
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/dispatch
       to:
         - operation:
             paths: ["/match"]

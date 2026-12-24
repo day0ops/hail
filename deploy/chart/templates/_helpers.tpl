@@ -7,6 +7,18 @@
 {{- end -}}
 {{- end -}}
 
+{{/* A workload's mesh identity, <trustDomain>/ns/<ns>/sa/<sa>. Args: dict
+root (the root context), ns (a namespace name), sa. */}}
+{{- define "hail.principal" -}}
+{{ .root.Values.mesh.trustDomain }}/ns/{{ .ns }}/sa/{{ .sa }}
+{{- end -}}
+
+{{/* The platform Prometheus server's mesh identity. Args: the root
+context. */}}
+{{- define "hail.prometheusPrincipal" -}}
+{{- include "hail.principal" (dict "root" . "ns" .Values.prometheus.namespace "sa" .Values.prometheus.serviceAccount) -}}
+{{- end -}}
+
 {{/* Pod selector labels. Args: dict svc (a services entry), name. */}}
 {{- define "hail.selector" -}}
 app: {{ .svc.app | default .name }}

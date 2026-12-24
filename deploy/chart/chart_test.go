@@ -46,15 +46,15 @@ type httpRoute struct {
 	} `json:"spec"`
 }
 
-// render runs helm template on the chart. The output holds generated
-// secrets, so it is never logged.
-func render(t *testing.T) []byte {
+// render runs helm template on the chart with any extra flags in args. The
+// output holds generated secrets, so it is never logged.
+func render(t *testing.T, args ...string) []byte {
 	t.Helper()
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Fatal("helm is required on PATH to render the chart")
 	}
 	var out, stderr bytes.Buffer
-	cmd := exec.Command("helm", "template", "hail", ".", "--namespace", "rideshare")
+	cmd := exec.Command("helm", append([]string{"template", "hail", ".", "--namespace", "rideshare"}, args...)...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("helm template: %v: %s", err, stderr.String())
@@ -235,6 +235,22 @@ func TestL4Locks(t *testing.T) {
 		if !reflect.DeepEqual(got, c.rules) {
 			t.Errorf("%s rules:\n got %+v\nwant %+v", c.name, got, c.rules)
 		}
+	}
+}
+
+// TestTrustDomainReachesEveryPrincipal fails if a mesh identity ignores
+// mesh.trustDomain: ztunnel would reject its callers on a cluster with
+// another trust domain.
+func TestTrustDomainReachesEveryPrincipal(t *testing.T) {
+	east := render(t, "--set", "mesh.trustDomain=east.local")
+	if !bytes.Contains(east, []byte("east.local/ns/")) {
+		t.Error("mesh.trustDomain=east.local rendered no east.local principal")
+	}
+	if bytes.Contains(east, []byte("cluster.local/ns/")) {
+		t.Error("mesh.trustDomain=east.local left a cluster.local principal")
+	}
+	if bytes.Contains(render(t), []byte("east.local")) {
+		t.Error("default render mentions east.local")
 	}
 }
 

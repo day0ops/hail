@@ -18,7 +18,7 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/payment
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/payment
       to:
         - operation:
             hosts:

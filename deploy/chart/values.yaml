@@ -14,13 +14,20 @@ namespaces:
   egress: egress
   rogue: rogue
 
-# Identity of the platform's Prometheus server (hack/up.sh installs it),
-# admitted by L4 policies on the scrape port, including the zero-trust
-# scenario's (ops-api passes it to scenario manifests).
+mesh:
+  # The mesh's trust domain, the first segment of every identity the
+  # policies name. It must match the Istio install.
+  trustDomain: cluster.local
+
+# The platform's Prometheus server (hack/up.sh installs it). L4 policies,
+# including the zero-trust scenario's (ops-api passes it to scenario
+# manifests), admit its identity, namespace and serviceAccount, on the
+# scrape port. ops-api queries it at url.
 prometheus:
-  principal: cluster.local/ns/observability/sa/prometheus-server
-  # The same server for the external namespace's NetworkPolicy, which can't
-  # match mesh identities.
+  serviceAccount: prometheus-server
+  url: http://prometheus-server.observability
+  # Also selects the server for the external namespace's NetworkPolicy,
+  # which can't match mesh identities.
   namespace: observability
   podLabels:
     app.kubernetes.io/name: prometheus
@@ -304,8 +311,9 @@ services:
       EGRESS_NAMESPACE: "{{ .Values.namespaces.egress }}"
       EXTERNAL_NAMESPACE: "{{ .Values.namespaces.external }}"
       PUBLIC_URL: "{{ .Values.keycloak.publicURL }}"
-      PROMETHEUS_URL: http://prometheus-server.observability
-      PROMETHEUS_PRINCIPAL: "{{ .Values.prometheus.principal }}"
+      PROMETHEUS_URL: "{{ .Values.prometheus.url }}"
+      PROMETHEUS_PRINCIPAL: '{{ include "hail.prometheusPrincipal" . }}'
+      MESH_TRUST_DOMAIN: "{{ .Values.mesh.trustDomain }}"
       JOIN_ADMIN_URL: "http://join.{{ .Release.Namespace }}:9090"
       HISTORY_ADMIN_URL: "http://history-service.{{ .Release.Namespace }}:9090"
       ROGUE_URL: "http://rogue.{{ .Values.namespaces.rogue }}"

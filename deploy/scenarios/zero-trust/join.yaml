@@ -16,14 +16,14 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ingress
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ingress
       to:
         - operation:
             notPorts: ["9090"]
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ops-api
       to:
         - operation:
             ports: ["9090"]

@@ -17,23 +17,23 @@ spec:
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .AppNamespace }}/sa/trip-service
-              - cluster.local/ns/{{ .AppNamespace }}/sa/query-service
-              - cluster.local/ns/{{ .AppNamespace }}/sa/matching-v1
-              - cluster.local/ns/{{ .AppNamespace }}/sa/matching-v2
-              - cluster.local/ns/{{ .AppNamespace }}/sa/dispatch
-              - cluster.local/ns/{{ .AppNamespace }}/sa/history-service
-              - cluster.local/ns/{{ .AppNamespace }}/sa/join
-              - cluster.local/ns/{{ .AppNamespace }}/sa/payment
-              - cluster.local/ns/{{ .AppNamespace }}/sa/driver-simulator
-              - cluster.local/ns/{{ .AppNamespace }}/sa/ops-api
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/trip-service
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/query-service
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/matching-v1
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/matching-v2
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/dispatch
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/history-service
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/join
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/payment
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/driver-simulator
+              - {{ .TrustDomain }}/ns/{{ .AppNamespace }}/sa/ops-api
       to:
         - operation:
             ports: ["4222"]
     - from:
         - source:
             principals:
-              - cluster.local/ns/{{ .InfraNamespace }}/sa/nats
+              - {{ .TrustDomain }}/ns/{{ .InfraNamespace }}/sa/nats
       to:
         - operation:
             ports: ["6222", "8222"]

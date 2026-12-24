@@ -87,6 +87,7 @@ func main() {
 		InfraNamespace:      requireEnv("INFRA_NAMESPACE"),
 		EgressNamespace:     requireEnv("EGRESS_NAMESPACE"),
 		ExternalNamespace:   requireEnv("EXTERNAL_NAMESPACE"),
+		TrustDomain:         requireEnv("MESH_TRUST_DOMAIN"),
 		PrometheusPrincipal: requireEnv("PROMETHEUS_PRINCIPAL"),
 	}
 	port := os.Getenv("PORT")

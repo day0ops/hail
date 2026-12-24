@@ -3,9 +3,9 @@
 # below, where ops-api rotates the join code for end session. Enforced by
 # the waypoint only: join-l4 also blocks direct pod-IP calls to join, while
 # query-service has no L4 policy until the lock-down task adds one.
-{{- $ingress := printf "cluster.local/ns/%s/sa/ingress" .Release.Namespace }}
-{{- $opsAPI := printf "cluster.local/ns/%s/sa/ops-api" .Release.Namespace }}
-{{- $join := printf "cluster.local/ns/%s/sa/join" .Release.Namespace }}
+{{- $ingress := include "hail.principal" (dict "root" $ "ns" .Release.Namespace "sa" "ingress") }}
+{{- $opsAPI := include "hail.principal" (dict "root" $ "ns" .Release.Namespace "sa" "ops-api") }}
+{{- $join := include "hail.principal" (dict "root" $ "ns" .Release.Namespace "sa" "join") }}
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -102,7 +102,7 @@ spec:
     - from:
         - source:
             notPrincipals:
-              - cluster.local/ns/{{ .Release.Namespace }}/sa/waypoint
+              - {{ include "hail.principal" (dict "root" $ "ns" .Release.Namespace "sa" "waypoint") }}
       to:
         - operation:
             ports: ["9090"]
