@@ -215,9 +215,10 @@ func New(feed Feed) *Aggregator {
 	}
 }
 
-// Reset forgets every trip, event window, probe result and replay, for a
-// demo reset that purges RIDES. Drivers, Prometheus values and pod
-// readiness are live state and are kept.
+// Reset forgets every trip, event window, probe result, replay and driver,
+// for a demo reset that purges RIDES and the driver positions: a purge does
+// not reach the positions watch, and the new fleet reports itself again.
+// Prometheus values and pod readiness are live state and are kept.
 func (a *Aggregator) Reset() {
 	a.Trips.reset()
 	a.mu.Lock()
@@ -230,6 +231,7 @@ func (a *Aggregator) Reset() {
 	a.replays = map[string]ReplayEvent{}
 	a.lastReplay = nil
 	a.lastTrip = time.Time{}
+	clear(a.drivers)
 }
 
 // LastTripEvent returns when the newest trip event (any RIDES event but a

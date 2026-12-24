@@ -432,8 +432,8 @@ func TestResetClearsEvidence(t *testing.T) {
 		len(v.Scenarios.Probes) != 0 || v.Scenarios.Egress.Exfil != nil || v.Scenarios.Replay.LastReplay != nil {
 		t.Errorf("after Reset = %+v, want empty evidence", v)
 	}
-	if v.Counters.Drivers != 1 {
-		t.Errorf("drivers = %d, want live drivers kept", v.Counters.Drivers)
+	if v.Counters.Drivers != 0 {
+		t.Errorf("drivers = %d, want none until the new fleet reports", v.Counters.Drivers)
 	}
 	if !a.LastTripEvent().IsZero() {
 		t.Errorf("LastTripEvent = %v after Reset, want zero", a.LastTripEvent())
