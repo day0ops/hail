@@ -58,7 +58,6 @@ image-osrm:
 		--build-arg DEBIAN_IMAGE="$$DEBIAN_IMAGE" \
 		--build-arg EXTRACT_URL="$$EXTRACT_URL" \
 		--build-arg EXTRACT_SHA256="$$EXTRACT_SHA256" \
-		--build-arg SF_BBOX="$$SF_BBOX" \
 		-t hail-osrm:dev \
 		-f images/osrm/Dockerfile \
 		images/osrm
@@ -75,7 +74,6 @@ image-places-data:
 		--build-arg BUSYBOX_IMAGE="$$BUSYBOX_IMAGE" \
 		--build-arg EXTRACT_URL="$$EXTRACT_URL" \
 		--build-arg EXTRACT_SHA256="$$EXTRACT_SHA256" \
-		--build-arg SF_BBOX="$$SF_BBOX" \
 		-t hail-places-data:dev \
 		-f images/places-data/Dockerfile \
 		images/places-data

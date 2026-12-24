@@ -11,24 +11,18 @@
 ARG OSRM_IMAGE
 ARG DEBIAN_IMAGE
 
-# --- Stage 1: cut the pinned extract down to San Francisco. -----------------
-# Runs on the build host's native architecture: osmium-tool doesn't need
-# OSRM's binaries and Debian ships it for arm64, so this stage avoids
-# emulation entirely.
+# --- Stage 1: download the pinned San Francisco extract. --------------------
 FROM ${DEBIAN_IMAGE} AS extract
 ARG EXTRACT_URL
 ARG EXTRACT_SHA256
-ARG SF_BBOX
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl osmium-tool && \
+    apt-get install -y --no-install-recommends ca-certificates curl && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /data
-RUN curl -fsSL -o norcal.osm.pbf "$EXTRACT_URL" && \
-    echo "$EXTRACT_SHA256  norcal.osm.pbf" | sha256sum -c - && \
-    osmium extract --bbox="$SF_BBOX" --overwrite -o sf.osm.pbf norcal.osm.pbf && \
-    rm norcal.osm.pbf
+RUN curl -fsSL -o sf.osm.pbf "$EXTRACT_URL" && \
+    echo "$EXTRACT_SHA256  sf.osm.pbf" | sha256sum -c -
 
 # --- Stage 2: preprocess the extract with OSRM's own toolchain. -------------
 FROM ${OSRM_IMAGE} AS process
