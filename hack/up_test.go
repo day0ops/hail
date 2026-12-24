@@ -384,3 +384,15 @@ func TestPublishedVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestSandboxIgnoresTheCallersRepository checks the throwaway checkouts stay
+// apart from the repository a git hook or git rebase --exec names in GIT_DIR.
+func TestSandboxIgnoresTheCallersRepository(t *testing.T) {
+	caller := t.TempDir()
+	t.Setenv("GIT_DIR", caller)
+	newSandbox(t)
+	files, err := os.ReadDir(caller)
+	if err != nil || len(files) != 0 {
+		t.Errorf("the sandbox wrote %v into the caller's GIT_DIR (%v)", files, err)
+	}
+}

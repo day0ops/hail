@@ -33,12 +33,12 @@ printf 200`,
 	"npx": `echo "npx $* PUBLIC_URL=$PUBLIC_URL" >>"$FAKE_LOG"`,
 }
 
-// cleanEnv is the environment without the settings under test, or a calling
-// make's variables.
+// cleanEnv is the environment without the settings under test, or the variables
+// of a calling make or git. With git's, a test would change the real repository.
 func cleanEnv() []string {
 	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains([]string{
+		return strings.HasPrefix(name, "GIT_") || slices.Contains([]string{
 			"APP_NS", "CLUSTER_NAME", "INFRA_NS", "JAEGER_URL", "KUBE_CONTEXT", "PUBLIC_URL",
 			"HAIL_FIXTURE_PASSWORD", "HAIL_GUEST_LOAD", "HAIL_LOCKDOWN", "MAKEFLAGS", "MAKELEVEL", "MFLAGS",
 			"SOAK_FILE", "SOAK_MINUTES", "SOAK_NAMESPACES",
