@@ -4,6 +4,7 @@ import { ConsoleNoticeProvider } from "./ConsoleNotice";
 import { ConsoleTopBar } from "./ConsoleTopBar";
 import { ConsoleMap } from "./map/ConsoleMap";
 import { ScenarioRail } from "./rail/ScenarioRail";
+import { EventStrip } from "./strip/EventStrip";
 
 /**
  * The presenter console at /ops: a top bar over a grid with `map`, `rail`
@@ -23,7 +24,7 @@ function Console() {
         <ConsoleTopBar />
         <ConsoleMap />
         <ScenarioRail />
-        <div className="console__strip" data-slot="strip" />
+        <EventStrip />
       </ConsoleNoticeProvider>
     </div>
   );

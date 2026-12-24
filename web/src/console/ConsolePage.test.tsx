@@ -41,7 +41,7 @@ function mockOpsFetch() {
     if (path === "/api/ops/evidence") return Promise.resolve(json(evidence));
     if (path === "/api/ops/preflight") return Promise.resolve(json(preflight));
     if (path === "/api/join/code") return Promise.resolve(json(joinCode));
-    if (path === "/api/query/ops/stream") return new Promise(() => {});
+    if (path === "/api/query/ops/stream" || path === "/api/ops/feed") return new Promise(() => {});
     if (path === "https://hail.example.com") return Promise.resolve(new Response(null));
     throw new Error(`unexpected fetch: ${path}`);
   });

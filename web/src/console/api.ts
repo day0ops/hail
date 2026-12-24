@@ -181,18 +181,35 @@ function asResetFailure(err: unknown): unknown {
   return err;
 }
 
-/** ops-api's feed event kinds (package feed.FeedDomain etc). */
-export type FeedKind = "domain" | "probe" | "step" | "replay";
+/** evidence.DomainEvent: a RIDES event, without its trace ID, which the console does not show. */
+export interface DomainEvent {
+  type: string;
+  tripId: string;
+  guest: boolean;
+  at: string;
+}
+
+/** evidence.StepEvent: a scenario moved to step, 0 when reverted. */
+export interface StepEvent {
+  scenario: string;
+  step: number;
+  label: string;
+  at: string;
+}
+
+/** An event off GET /api/ops/feed by its kind (evidence.FeedDomain etc). */
+export type FeedPayload =
+  | { kind: "domain"; data: DomainEvent }
+  | { kind: "probe"; data: ProbeResult }
+  | { kind: "step"; data: StepEvent }
+  | { kind: "replay"; data: ReplayEvent };
 
 /**
- * One event off GET /api/ops/feed. `at` is lifted from the parsed payload
- * for sorting; `data` is that same payload, typed per kind by the caller.
+ * One entry of the console's feed: an event, or a "gap" where the connection
+ * was lost. seq counts up by one per entry since the page opened, since two
+ * events can be otherwise identical.
  */
-export interface FeedItem {
-  kind: FeedKind;
-  at: string;
-  data: unknown;
-}
+export type FeedItem = { seq: number } & (FeedPayload | { kind: "gap" });
 
 /** Every scenario with its current step. */
 export function listScenarios(api: ApiFetch, signal?: AbortSignal): Promise<ScenarioView[]> {

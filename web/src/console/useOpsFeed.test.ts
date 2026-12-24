@@ -46,10 +46,11 @@ describe("useOpsFeed", () => {
 
     s.send("domain", { type: "RideRequested", tripId: "t1", guest: false, at: "2026-01-01T00:00:00Z" });
     await flush();
-    expect(result.current).toHaveLength(1);
-    expect(result.current[0]).toEqual({
+    expect(result.current.status).toBe("live");
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.items[0]).toEqual({
+      seq: 1,
       kind: "domain",
-      at: "2026-01-01T00:00:00Z",
       data: { type: "RideRequested", tripId: "t1", guest: false, at: "2026-01-01T00:00:00Z" },
     });
     unmount();
@@ -64,7 +65,7 @@ describe("useOpsFeed", () => {
     s.send("step", { scenario: "a", step: 1, label: "one", at: "2026-01-01T00:00:00Z" });
     s.send("step", { scenario: "a", step: 2, label: "two", at: "2026-01-01T00:00:01Z" });
     await flush();
-    expect(result.current.map((i) => (i.data as { label: string }).label)).toEqual(["two", "one"]);
+    expect(result.current.items.map((i) => i.kind === "step" && i.data.label)).toEqual(["two", "one"]);
     unmount();
   });
 
@@ -78,8 +79,72 @@ describe("useOpsFeed", () => {
     s.send("probe", { probe: "p2", outcome: "denied", detail: "", at: "2026-01-01T00:00:01Z" });
     s.send("probe", { probe: "p3", outcome: "denied", detail: "", at: "2026-01-01T00:00:02Z" });
     await flush();
-    expect(result.current).toHaveLength(2);
-    expect(result.current.map((i) => (i.data as { probe: string }).probe)).toEqual(["p3", "p2"]);
+    expect(result.current.items).toHaveLength(2);
+    expect(result.current.items.map((i) => i.kind === "probe" && i.data.probe)).toEqual(["p3", "p2"]);
+    unmount();
+  });
+
+  it("numbers events that are otherwise the same, also past the cap", async () => {
+    const s = sseResponse();
+    fetchMock.mockResolvedValueOnce(s.res);
+    const { result, unmount } = renderHook(() => useOpsFeed(2));
+    await flush();
+
+    const same = { type: "TripStarted", tripId: "t1", guest: false, at: "2026-01-01T00:00:00Z" };
+    for (let i = 0; i < 3; i++) s.send("domain", same);
+    await flush();
+    expect(result.current.items.map((i) => i.seq)).toEqual([3, 2]);
+    unmount();
+  });
+
+  it("marks each place where the connection was lost", async () => {
+    const first = sseResponse();
+    const second = sseResponse();
+    fetchMock.mockResolvedValueOnce(first.res).mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(second.res);
+    const { result, unmount } = renderHook(() => useOpsFeed());
+    await flush();
+    first.send("step", { scenario: "a", step: 1, label: "one", at: "2026-01-01T00:00:00Z" });
+    await flush();
+    first.close();
+    await flush();
+    expect(result.current.status).toBe("reconnecting");
+    expect(result.current.items.map((i) => i.kind)).toEqual(["gap", "step"]);
+
+    // A failed retry is still the same gap.
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(result.current.status).toBe("live");
+    second.send("step", { scenario: "a", step: 2, label: "two", at: "2026-01-01T00:00:09Z" });
+    await flush();
+    expect(result.current.items.map((i) => [i.seq, i.kind])).toEqual([
+      [3, "step"],
+      [2, "gap"],
+      [1, "step"],
+    ]);
+    unmount();
+  });
+
+  it("marks no gap before the first connection", async () => {
+    const s = sseResponse();
+    fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(s.res);
+    const { result, unmount } = renderHook(() => useOpsFeed());
+    await flush();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(result.current).toEqual({ items: [], status: "live" });
+    unmount();
+  });
+
+  it("ignores a kind it does not know", async () => {
+    const s = sseResponse();
+    fetchMock.mockResolvedValueOnce(s.res);
+    const { result, unmount } = renderHook(() => useOpsFeed());
+    await flush();
+
+    s.send("ops.flood", { at: "2026-01-01T00:00:00Z" });
+    s.sendRaw("event: later\ndata: not json\n\n");
+    s.send("step", { scenario: "a", step: 1, label: "one", at: "2026-01-01T00:00:01Z" });
+    await flush();
+    expect(result.current.items.map((i) => [i.seq, i.kind])).toEqual([[1, "step"]]);
+    expect(result.current.status).toBe("live");
     unmount();
   });
 
@@ -91,7 +156,7 @@ describe("useOpsFeed", () => {
 
     s.sendRaw(": hb\n\n");
     await flush();
-    expect(result.current).toHaveLength(0);
+    expect(result.current.items).toHaveLength(0);
     unmount();
   });
 });
