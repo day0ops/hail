@@ -131,6 +131,8 @@ type Simulator struct {
 	browseLog *throttle
 	// readyLog throttles logging of riders not yet able to quote.
 	readyLog *throttle
+	// pollLog throttles logging of failed trip polls.
+	pollLog *throttle
 }
 
 // New validates cfg, fills defaults and returns a Simulator.
@@ -170,6 +172,7 @@ func New(cfg Config) (*Simulator, error) {
 		gate:      newGate(),
 		browseLog: &throttle{now: cfg.Now, every: browseLogEvery},
 		readyLog:  &throttle{now: cfg.Now, every: browseLogEvery},
+		pollLog:   &throttle{now: cfg.Now, every: browseLogEvery},
 	}, nil
 }
 
@@ -383,13 +386,18 @@ func (s *Simulator) myTrip(ctx context.Context, idx int) (*tripRef, error) {
 }
 
 // waitTerminal polls until trip tripID is terminal, or gives up after
-// giveUpAfter.
+// giveUpAfter. A failed poll is retried: the trip goes on while
+// query-service restarts, and leaving it would let another rider book in
+// its place.
 func (s *Simulator) waitTerminal(ctx context.Context, idx int, tripID string) error {
 	deadline := s.cfg.Now().Add(giveUpAfter)
 	for {
 		t, err := s.myTrip(ctx, idx)
-		if err != nil {
-			return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil && s.pollLog.allow() {
+			log.Printf("rider-simulator: rider %d: %v; retrying", idx+1, err)
 		}
 		if t != nil && t.ID == tripID && t.State.Terminal() {
 			return nil

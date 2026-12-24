@@ -283,6 +283,57 @@ func TestStaggerStartsAtFirstQuote(t *testing.T) {
 	}
 }
 
+// TestRiderKeepsTripThroughFailedPolls fails /me/trip a few times, as when
+// query-service restarts: the rider must wait for its trip rather than
+// free its place for another booking.
+func TestRiderKeepsTripThroughFailedPolls(t *testing.T) {
+	const failures = 5
+	var (
+		mu        sync.Mutex
+		tripID    string
+		polls     int
+		pollsSeen = -1 // polls made when the second booking arrived
+		again     = make(chan struct{})
+	)
+	trip := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/quotes" {
+			writeJSON(w, 200, map[string]any{"quoteToken": "q"})
+			return
+		}
+		var body struct{ TripID string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		defer mu.Unlock()
+		if tripID != "" && pollsSeen < 0 {
+			pollsSeen = polls
+			close(again)
+		}
+		tripID = body.TripID
+		writeJSON(w, 200, map[string]any{"id": body.TripID})
+	}))
+	defer trip.Close()
+	query := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		polls++
+		if polls <= failures {
+			http.Error(w, "replaying", http.StatusServiceUnavailable)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"trip": map[string]any{"id": tripID, "state": "Completed"}})
+	}))
+	defer query.Close()
+
+	_, done := start(t, Config{TripURL: trip.URL, QueryURL: query.URL, Riders: 1})
+	await(t, "a second booking", again, done)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if pollsSeen != failures+1 {
+		t.Fatalf("booked again after %d polls, want %d: the first trip had not ended", pollsSeen, failures+1)
+	}
+}
+
 func TestDefaultRidersCoverActiveTarget(t *testing.T) {
 	if defaultRiders < maxActive {
 		t.Fatalf("defaultRiders = %d, want >= maxActive %d: a rider holds one trip at a time", defaultRiders, maxActive)
