@@ -64,6 +64,12 @@ Set `KUBE_CONTEXT` and `PUBLIC_URL` together, so that both name the same install
 make e2e KUBE_CONTEXT=my-cluster PUBLIC_URL=https://hail.example.com JAEGER_URL=
 ```
 
+`make e2e` also checks that the Keycloak admin console and the master realm can't be reached at the public address, with paths such as `/auth/realms/hail/../master`. The laptop exposes the console, so there `TestKeycloakAdminHidden` is skipped. Run it against a cloud install after every kgateway upgrade, because the check depends on how the gateway cleans up paths:
+
+```bash
+KUBE_CONTEXT=my-cluster PUBLIC_URL=https://hail.example.com go test -tags e2e ./test/e2e -run '^TestKeycloakAdminHidden$' -count=1 -v
+```
+
 ## Load, soak and offline checks
 
 `make e2e-load` has 100 guests join and book at the same moment, waits up to 30 minutes for every ride to end, and then ends the session, which deletes every guest and resets the demo. Set `HAIL_GUEST_LOAD` for fewer guests. Don't run it with another suite or while an audience is using the install.
