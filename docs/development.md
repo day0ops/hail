@@ -99,6 +99,6 @@ This reads the password of `demo-rider-1`, `demo-rider-2` and `ops` on any insta
 kubectl -n rideshare-infra get secret keycloak-credentials -o jsonpath='{.data.FIXTURE_PASSWORD}' | base64 -d
 ```
 
-Keycloak imports the realm only once. After each `helm upgrade`, a Job updates the display name, the login theme and the public address of `hail-web`, and leaves everything else in the realm alone. For any other change to `deploy/chart/templates/keycloak-realm.yaml`, run `make down && make images && make up`.
+Keycloak imports the realm only once. After each `helm upgrade` or `helm rollback`, a Job updates the display name, the login theme and the public address of `hail-web`, and leaves everything else in the realm alone. Rolling back to chart `0.1.0` does not run it. For any other change to `deploy/chart/templates/keycloak-realm.yaml`, run `make down && make images && make up`.
 
 `helm upgrade` fails if you set a different `keycloak.testPasswords` value, because Keycloak would keep the old password. It also fails on an install from before generated credentials: delete that install and start again.

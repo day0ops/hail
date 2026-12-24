@@ -8,9 +8,9 @@ metadata:
     app: keycloak-reconcile
     app.kubernetes.io/part-of: hail
 ---
-# Keycloak imports the realm only once, so an upgrade applies the settings
-# that follow the chart's values here. Users, guests and other clients are
-# never touched.
+# Keycloak imports the realm only once, so an upgrade or a rollback applies the
+# settings that follow the chart's values here. Users, guests and other
+# clients are never touched.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -20,7 +20,7 @@ metadata:
     app: keycloak-reconcile
     app.kubernetes.io/part-of: hail
   annotations:
-    helm.sh/hook: post-upgrade
+    helm.sh/hook: post-upgrade,post-rollback
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
     # Helm 4 prints the log of a failed Job; older versions ignore this.
     helm.sh/hook-output-log-policy: hook-failed

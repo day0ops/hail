@@ -96,13 +96,13 @@ it fails unless keycloak.publicURL is https. Args: the root context. */}}
 {{- $url.hostname -}}
 {{- end -}}
 
-{{/* The realm settings an upgrade applies too, as JSON. The realm import and
+{{/* The realm settings the reconcile Job applies too, as JSON. The realm import and
 keycloak-reconcile.yaml both use them. Args: the root context. */}}
 {{- define "hail.realmSettings" -}}
 {{- dict "displayName" "Hail" "loginTheme" "hail" | toJson -}}
 {{- end -}}
 
-{{/* The hail-web client settings an upgrade applies too, like
+{{/* The hail-web client settings the reconcile Job applies too, like
 hail.realmSettings. Args: the root context. */}}
 {{- define "hail.webClientSettings" -}}
 {{- $url := .Values.keycloak.publicURL -}}

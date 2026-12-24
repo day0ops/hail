@@ -1,7 +1,7 @@
 # kgateway serves /auth and fetches the JWKS; join manages guests; ops-api
 # checks the JWKS in preflight; keycloak-reconcile updates the realm on helm
-# upgrade. Keycloak pods form an Infinispan cluster (JGroups and its failure
-# detection port) during every rolling update.
+# upgrade and rollback. Keycloak pods form an Infinispan cluster (JGroups and
+# its failure detection port) during every rolling update.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:

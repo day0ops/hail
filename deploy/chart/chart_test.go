@@ -914,7 +914,8 @@ type hookJob struct {
 	} `json:"spec"`
 }
 
-// reconcileJob returns the upgrade hook that updates the realm.
+// reconcileJob returns the hook that updates the realm after an upgrade or a
+// rollback.
 func reconcileJob(t *testing.T, manifests []byte) hookJob {
 	t.Helper()
 	jobs := ofKind[hookJob](t, manifests, "Job")
@@ -925,15 +926,15 @@ func reconcileJob(t *testing.T, manifests []byte) hookJob {
 	return jobs[i]
 }
 
-// TestRealmReconcileJob checks the upgrade hook sets what the realm import
+// TestRealmReconcileJob checks the hook sets what the realm import
 // sets, and only the realm settings and the hail-web fields that follow the
 // chart.
 func TestRealmReconcileJob(t *testing.T) {
 	const publicURL = "https://hail.example.com"
 	manifests := render(t, "--set", "keycloak.publicURL="+publicURL)
 	job := reconcileJob(t, manifests)
-	if hook := job.Metadata.Annotations["helm.sh/hook"]; hook != "post-upgrade" {
-		t.Errorf("hook %q, want post-upgrade", hook)
+	if hook := job.Metadata.Annotations["helm.sh/hook"]; hook != "post-upgrade,post-rollback" {
+		t.Errorf("hook %q, want post-upgrade,post-rollback", hook)
 	}
 	container := job.Spec.Template.Spec.Containers[0]
 	env := map[string]string{}
