@@ -93,7 +93,8 @@ helm upgrade --install "$RELEASE" "$REPO_ROOT/deploy/chart" \
   --set "osrm.image.tag=$IMAGE_TAG" \
   --set placesData.image.repository=kind.local/hail-places-data \
   --set "placesData.image.tag=$IMAGE_TAG" \
-  --set "postgres.image=postgres:${POSTGRES_VERSION}" \
+  --set "nats.container.image.fullImageName=$NATS_IMAGE" \
+  --set "postgres.image=$POSTGRES_IMAGE" \
   --set "keycloak.image=$KEYCLOAK_IMAGE" \
   --set "keycloak.realmRenderImage=$YQ_IMAGE" \
   --set "history.seedTimeZone=$SEED_TIME_ZONE" \

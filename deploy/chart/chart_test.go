@@ -1302,3 +1302,26 @@ func TestHistoryPasswordStaysOutOfPostgresLog(t *testing.T) {
 	}
 	t.Fatal("no history-db-init Job rendered")
 }
+
+// TestImagesMatchVersions checks that the chart's own image defaults, which
+// installs other than hack/up.sh use, are the pins in versions.env.
+func TestImagesMatchVersions(t *testing.T) {
+	out, err := exec.Command("bash", "-c",
+		`source ../platform/versions.env && printf '%s\n' "$NATS_IMAGE" "$POSTGRES_IMAGE" "$KEYCLOAK_IMAGE" "$YQ_IMAGE"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifests := render(t)
+	for _, image := range strings.Fields(string(out)) {
+		if !strings.Contains(image, "@sha256:") {
+			t.Errorf("%s is not pinned by digest", image)
+		}
+		if !bytes.Contains(manifests, []byte("image: "+image+"\n")) {
+			t.Errorf("no container runs %s", image)
+		}
+		tag, _, _ := strings.Cut(image, "@")
+		if bytes.Contains(manifests, []byte("image: "+tag+"\n")) {
+			t.Errorf("a container runs %s without its digest", tag)
+		}
+	}
+}

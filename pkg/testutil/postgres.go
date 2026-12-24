@@ -8,8 +8,8 @@ import (
 )
 
 // postgresImage pins the Postgres image used by StartPostgres. It must
-// match POSTGRES_VERSION in deploy/platform/versions.env.
-const postgresImage = "postgres:19.0-alpine"
+// match POSTGRES_IMAGE in deploy/platform/versions.env.
+const postgresImage = "postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8"
 
 // StartPostgres runs an empty Postgres server via testcontainers and returns
 // a connection URL for its database. The container is terminated when t's

@@ -93,8 +93,8 @@ places:
       memory: 256Mi
 
 postgres:
-  # hack/up.sh overrides this from POSTGRES_VERSION in deploy/platform/versions.env.
-  image: postgres:19.0-alpine
+  # hack/up.sh overrides this from POSTGRES_IMAGE in deploy/platform/versions.env.
+  image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
   user: postgres
   storage: 2Gi
   resources:
@@ -132,11 +132,11 @@ tiles:
 
 keycloak:
   # hack/up.sh overrides this from KEYCLOAK_IMAGE in deploy/platform/versions.env.
-  image: quay.io/keycloak/keycloak:26.8.2
+  image: quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406
   # hack/up.sh overrides this from YQ_IMAGE in deploy/platform/versions.env.
   # Fills in the realm import's placeholder credentials with yq before
   # Keycloak starts.
-  realmRenderImage: mikefarah/yq:4.47.2
+  realmRenderImage: mikefarah/yq:4.47.2@sha256:76def1f56f456ecc1c3173ea275218ee17139bc2018c5a07887b15afd88ec03e
   # PUBLIC_URL (spec 10): the origin browsers and kgateway use, no path.
   publicURL: http://localhost:8080
   # KC_HOSTNAME is publicURL + relativePath and must include the path:
@@ -401,6 +401,10 @@ nats:
         pvc:
           enabled: true
           size: 2Gi
+  container:
+    image:
+      # hack/up.sh overrides this from NATS_IMAGE in deploy/platform/versions.env.
+      fullImageName: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
   # Own identities (sa/nats, sa/nats-box) instead of the namespace default,
   # so policies can name them.
   serviceAccount:

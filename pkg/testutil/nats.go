@@ -13,7 +13,7 @@ import (
 
 // natsImage pins the NATS server image used by StartNATS. It must match
 // NATS_IMAGE in deploy/platform/versions.env.
-const natsImage = "nats:2.15.3-alpine"
+const natsImage = "nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
 
 // sharedURL is the client URL of the container RunWithSharedNATS started for
 // this test binary, empty when none is running.

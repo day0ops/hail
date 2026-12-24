@@ -51,7 +51,7 @@ if ! wait_for 30 namespace_gone; then
 fi
 
 # -------------------- apply the manifest --------------------
-sed "s#KEYCLOAK_IMAGE_PLACEHOLDER#quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}#" \
+sed "s#KEYCLOAK_IMAGE_PLACEHOLDER#${KEYCLOAK_IMAGE}#" \
   "$SCRIPT_DIR/manifests/keycloak.yaml" > "$SUBSTITUTED_MANIFEST"
 
 apply_out=$(kubectl "${KCTX[@]}" apply -f "$SUBSTITUTED_MANIFEST" 2>&1) || {

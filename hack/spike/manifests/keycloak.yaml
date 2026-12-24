@@ -5,7 +5,7 @@
 # Applied and torn down by check-10-keycloak.sh.
 #
 # dev-file (H2) storage, so no Postgres. KEYCLOAK_IMAGE_PLACEHOLDER
-# is substituted from deploy/platform/versions.env (KEYCLOAK_VERSION) by the
+# is substituted from deploy/platform/versions.env (KEYCLOAK_IMAGE) by the
 # check script, same pattern as every other *_IMAGE_PLACEHOLDER in
 # hack/spike/manifests.
 #
