@@ -313,7 +313,8 @@ func (f *Fleet) positionWrites(now time.Time) []func(context.Context) {
 		if !d.seeded {
 			continue
 		}
-		if !d.dirty && d.phase == phaseIdle && now.Sub(d.lastWrite) < IdleWriteEvery {
+		// Half a tick of slack: a tick a moment early must not delay the write by a whole tick.
+		if !d.dirty && d.phase == phaseIdle && now.Sub(d.lastWrite) < IdleWriteEvery-sim.TickInterval/2 {
 			continue
 		}
 		d.lastWrite, d.dirty = now, false

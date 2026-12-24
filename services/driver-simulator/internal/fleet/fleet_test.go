@@ -708,6 +708,23 @@ func TestIdlePositionCadence(t *testing.T) {
 	}
 }
 
+// A real ticker lands a little early or late, which must not push an idle
+// write to the next tick.
+func TestIdlePositionCadenceWithTickerJitter(t *testing.T) {
+	h := newHarness(t, 1, 0)
+	for i := range 30 {
+		h.tick()
+		if i%2 == 0 {
+			h.now = h.now.Add(-time.Millisecond)
+		} else {
+			h.now = h.now.Add(time.Millisecond)
+		}
+	}
+	if n := h.pos.putCount(DriverID(0)); n != 10 {
+		t.Fatalf("idle driver wrote %d positions in 30s, want 10 (every 3s)", n)
+	}
+}
+
 func TestRebuildResumesTrips(t *testing.T) {
 	h := &harness{t: t, now: t0}
 	h.router = &fakeRouter{}
