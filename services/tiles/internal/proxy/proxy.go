@@ -392,11 +392,19 @@ func (p *Proxy) tile(ctx context.Context, z, x, y int, src source) ([]byte, erro
 	})
 }
 
+// do returns the entry for key, storing it gzipped on a miss.
 func (p *Proxy) do(key string, src source, fetch func() ([]byte, error)) ([]byte, error) {
-	if src.budgeted && !p.isWarm(key) {
-		return p.cache.DoWith(key, fetch, &p.onDemand)
+	fetchPacked := func() ([]byte, error) {
+		data, err := fetch()
+		if err != nil {
+			return nil, err
+		}
+		return pack(key, data), nil
 	}
-	return p.cache.Do(key, fetch)
+	if src.budgeted && !p.isWarm(key) {
+		return p.cache.DoWith(key, fetchPacked, &p.onDemand)
+	}
+	return p.cache.Do(key, fetchPacked)
 }
 
 // Asset caches a glyph range or sprite file for the warm set by its cache
@@ -510,8 +518,7 @@ func (p *Proxy) serveTile(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	w.Header().Set("Content-Type", mvtType)
-	_, _ = w.Write(data)
+	writeEntry(w, r, TileKey(z, x, y), mvtType, data)
 }
 
 func parseTileParams(r *http.Request) (z, x, y int, ok bool) {
@@ -557,9 +564,8 @@ func (p *Proxy) serveAsset(w http.ResponseWriter, r *http.Request, key string) {
 	if ct == "" {
 		ct = "application/x-protobuf"
 	}
-	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(data)
+	writeEntry(w, r, key, ct, data)
 }
 
 // detach keeps a shared in-flight fetch alive when its first requester

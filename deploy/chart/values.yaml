@@ -111,7 +111,7 @@ tiles:
   storage: 2Gi
   # Cap on cache bytes stored because a client requested them (outside the
   # warm set). Past it, misses are proxied but not stored. Keep it well
-  # under storage: the warm set alone is about 120Mi.
+  # under storage: the warm set alone is about 70Mi, compressed.
   onDemandBudget: 1Gi
   warm:
     # Service area bbox is warmed to areaMaxZoom, the world to worldMaxZoom.
