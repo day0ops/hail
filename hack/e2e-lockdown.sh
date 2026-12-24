@@ -9,7 +9,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=hack/lib.sh
 source "$SCRIPT_DIR/lib.sh"
-CONTEXT="kind-${CLUSTER_NAME}"
+require_target
+CONTEXT="$KUBE_CONTEXT"
 
 body="$(mktemp)"
 

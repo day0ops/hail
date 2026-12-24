@@ -22,8 +22,9 @@ import (
 	"github.com/day0ops/hail/pkg/httpx"
 )
 
+var joinURL = gatewayURL + "/api/join"
+
 const (
-	joinURL = gatewayURL + "/api/join"
 	// guestCap mirrors join's GUEST_CAP default.
 	guestCap      = 100
 	joinAttempts  = 2 * guestCap

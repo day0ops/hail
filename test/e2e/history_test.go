@@ -16,8 +16,9 @@ import (
 	"github.com/day0ops/hail/pkg/httpx"
 )
 
+var historyURL = gatewayURL + "/api/history"
+
 const (
-	historyURL = gatewayURL + "/api/history"
 	// historySettle bounds how long a finished trip's history row may lag
 	// behind the trip, including a payment captured after the ride ends.
 	historySettle = 30 * time.Second

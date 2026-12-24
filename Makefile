@@ -97,6 +97,10 @@ down:
 reset:
 	hack/reset.sh
 
+# e2e, e2e-ui, e2e-lockdown and reset run against KUBE_CONTEXT, APP_NS,
+# INFRA_NS and PUBLIC_URL (defaults in hack/lib.sh). The API tests also read
+# JAEGER_URL, where empty skips the trace check.
+
 # Needs `make up`; drives the deployed ride loop through the kgateway ingress.
 # Ride budgets grow with each leg's published speed (see follow in
 # test/e2e/ride_test.go), and are largest for legs paced at the speed cap;
@@ -114,16 +118,15 @@ e2e:
 # hold only one active ride. Chromium is installed on first
 # use; screenshots land in web/e2e/screenshots/. HAIL_FIXTURE_PASSWORD
 # defaults to FIXTURE_PASSWORD in the Secret keycloak-credentials.
-PUBLIC_URL ?= http://localhost:8080
-
 e2e-ui: web-deps
-	cd web && npx playwright install chromium
+	set -eo pipefail; source hack/lib.sh; require_target; \
+	cd web; npx playwright install chromium; \
 	if [ -z "$$HAIL_FIXTURE_PASSWORD" ]; then \
-		HAIL_FIXTURE_PASSWORD="$$(kubectl --context "kind-$${CLUSTER_NAME:-hail}" -n rideshare-infra get secret keycloak-credentials \
+		HAIL_FIXTURE_PASSWORD="$$(kubectl --context "$$KUBE_CONTEXT" -n "$$INFRA_NS" get secret keycloak-credentials \
 			-o jsonpath='{.data.FIXTURE_PASSWORD}' | base64 -d)"; \
 		export HAIL_FIXTURE_PASSWORD; \
 	fi; \
-	cd web && PUBLIC_URL="$(PUBLIC_URL)" npx playwright test -c e2e/playwright.config.ts
+	npx playwright test -c e2e/playwright.config.ts
 
 # Needs `make up`; runs `make e2e`, then `make e2e-ui`, with zero-trust at
 # step 2 (the lock-down) and reverts it on exit. Both skip the tests that

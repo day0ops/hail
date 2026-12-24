@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +21,9 @@ import (
 	"github.com/day0ops/hail/pkg/api"
 )
 
+var opsURL = gatewayURL + "/api/ops"
+
 const (
-	opsURL = gatewayURL + "/api/ops"
 	// evidenceWindow is the span ops-api's rates and splits cover.
 	evidenceWindow = 60 * time.Second
 	evidenceEvery  = time.Second
@@ -409,25 +411,29 @@ const sseReconnect = time.Second
 // sseClient has no timeout: a stream stays open until the server ends it.
 var sseClient = &http.Client{}
 
+var ingress5xxSeries = regexp.MustCompile(`(?m)^envoy_http_downstream_rq_xx\{envoy_response_code_class="5",envoy_http_conn_manager_prefix="https?_\d+"\} (\d+)`)
+
 // ingress5xx returns how many 5xx ingress has answered, read from its Envoy
 // stats through the API server's pod proxy.
 func ingress5xx(t *testing.T) int {
 	t.Helper()
-	pod := kubectlStdout(t, nil, "-n", "rideshare", "get", "pod", "-l", "gateway.networking.k8s.io/gateway-name=ingress",
+	pod := kubectlStdout(t, nil, "-n", appNS, "get", "pod", "-l", "gateway.networking.k8s.io/gateway-name=ingress",
 		"-o", "jsonpath={.items[0].metadata.name}")
-	stats := kubectlStdout(t, nil, "get", "--raw", "/api/v1/namespaces/rideshare/pods/"+pod+":9091/proxy/stats/prometheus")
-	const series = `envoy_http_downstream_rq_xx{envoy_response_code_class="5",envoy_http_conn_manager_prefix="http_80"} `
-	for line := range strings.Lines(stats) {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), series); ok {
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				t.Fatalf("ingress 5xx count %q: %v", v, err)
-			}
-			return n
-		}
+	stats := kubectlStdout(t, nil, "get", "--raw", "/api/v1/namespaces/"+appNS+"/pods/"+pod+":9091/proxy/stats/prometheus")
+	// One series per listener port: http_80, and another under TLS.
+	series := ingress5xxSeries.FindAllStringSubmatch(stats, -1)
+	if len(series) == 0 {
+		t.Fatal("ingress stats have no downstream 5xx count")
 	}
-	t.Fatal("ingress stats have no downstream 5xx count")
-	return 0
+	total := 0
+	for _, m := range series {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatalf("ingress 5xx count %q: %v", m[1], err)
+		}
+		total += n
+	}
+	return total
 }
 
 // watchIngress starts watching ingress as r, before a waypoint step.

@@ -1,7 +1,7 @@
 //go:build e2e
 
 // Package e2e drives the deployed ride loop through the public kgateway
-// ingress at http://localhost:8080 with real Keycloak tokens, against the kind
+// ingress at PUBLIC_URL with real Keycloak tokens, by default against the kind
 // cluster created by `make up`. Scenarios, reset and end session go through
 // ops-api on the same ingress. Port-forwards reach only NATS, to read
 // internal state (KV buckets, RIDES) the public API does not expose, and
@@ -19,7 +19,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -37,24 +36,16 @@ import (
 	"github.com/day0ops/hail/pkg/sim"
 )
 
-const (
-	// gatewayURL is the kind cluster's public ingress, mapped to the host.
-	gatewayURL = "http://localhost:8080"
-	tripURL    = gatewayURL + "/api/trips"
-	queryURL   = gatewayURL + "/api/query"
+var (
+	tripURL  = gatewayURL + "/api/trips"
+	queryURL = gatewayURL + "/api/query"
+)
 
+const (
 	tripDeploy   = "deploy/trip-service"
 	pollEvery    = 500 * time.Millisecond
 	settleWindow = 15 * time.Second
 )
-
-// kubeContext is the kubectl context of the cluster hack/up.sh creates.
-func kubeContext() string {
-	if c := os.Getenv("KUBE_CONTEXT"); c != "" {
-		return c
-	}
-	return "kind-hail"
-}
 
 // portForward runs `kubectl port-forward` to svc:remotePort in ns on a free
 // local port and returns that port. The forward is stopped on test cleanup.
@@ -301,11 +292,11 @@ type cluster struct {
 // leaves behind, instead of surfacing it as a port-forward error.
 func connect(t *testing.T) cluster {
 	t.Helper()
-	if n := kubectl(t, "-n", "rideshare", "get", tripDeploy, "-o", "jsonpath={.spec.replicas}"); n == "" || n == "0" {
+	if n := kubectl(t, "-n", appNS, "get", tripDeploy, "-o", "jsonpath={.spec.replicas}"); n == "" || n == "0" {
 		t.Fatalf("%s has %q replicas, probably left scaled down by an aborted run; scale it back up first", tripDeploy, n)
 	}
 	var c cluster
-	natsPort := portForward(t, "rideshare-infra", "nats", 4222)
+	natsPort := portForward(t, infraNS, "nats", 4222)
 
 	nc, err := nats.Connect(fmt.Sprintf("nats://127.0.0.1:%d", natsPort))
 	if err != nil {
@@ -639,7 +630,12 @@ func TestRideEndToEnd(t *testing.T) {
 		}
 	}
 	c.settled(t, r, final)
-	assertTraceThroughMesh(t, traceID)
+	t.Run("trace", func(t *testing.T) {
+		if jaegerURL == "" {
+			t.Skip("JAEGER_URL is empty: check traces in Grafana")
+		}
+		assertTraceThroughMesh(t, traceID)
+	})
 }
 
 // podDeleteTimeout bounds how long the outage test waits for trip-service's
@@ -666,13 +662,13 @@ const outageHold = 10 * time.Second
 func TestRideSurvivesTripServiceOutage(t *testing.T) {
 	r := demoRider(t, 1)
 	c := connect(t)
-	replicas := kubectl(t, "-n", "rideshare", "get", tripDeploy, "-o", "jsonpath={.spec.replicas}")
+	replicas := kubectl(t, "-n", appNS, "get", tripDeploy, "-o", "jsonpath={.spec.replicas}")
 	restore := func() {
-		kubectl(t, "-n", "rideshare", "scale", tripDeploy, "--replicas="+replicas)
-		kubectl(t, "-n", "rideshare", "rollout", "status", tripDeploy, "--timeout="+rolloutTimeout.String())
+		kubectl(t, "-n", appNS, "scale", tripDeploy, "--replicas="+replicas)
+		kubectl(t, "-n", appNS, "rollout", "status", tripDeploy, "--timeout="+rolloutTimeout.String())
 	}
 	t.Cleanup(func() {
-		if kubectl(t, "-n", "rideshare", "get", tripDeploy, "-o", "jsonpath={.spec.replicas}") != replicas {
+		if kubectl(t, "-n", appNS, "get", tripDeploy, "-o", "jsonpath={.spec.replicas}") != replicas {
 			restore()
 		}
 	})
@@ -688,8 +684,8 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 		}
 		arrival := outageArrival(c.waitLegSpeed(t, tr.DriverID, tripID, sim.StatusOntrip))
 		t.Log("scaling trip-service to 0")
-		kubectl(t, "-n", "rideshare", "scale", tripDeploy, "--replicas=0")
-		kubectl(t, "-n", "rideshare", "wait", "--for=delete", "pod", "-l", "app=trip-service", "--timeout="+podDeleteTimeout.String())
+		kubectl(t, "-n", appNS, "scale", tripDeploy, "--replicas=0")
+		kubectl(t, "-n", appNS, "wait", "--for=delete", "pod", "-l", "app=trip-service", "--timeout="+podDeleteTimeout.String())
 		t.Logf("trip-service pods gone, waiting up to %s for the driver to reach the dropoff", arrival.Round(time.Second))
 		c.waitDriverAtDropoff(t, tr.DriverID, tripID, arrival)
 		t.Logf("driver arrived, holding the outage %s more", outageHold)
@@ -711,9 +707,6 @@ func TestRideSurvivesTripServiceOutage(t *testing.T) {
 	}
 	c.settled(t, r, final)
 }
-
-// jaegerURL is the Jaeger v2 query API exposed on the host.
-const jaegerURL = "http://localhost:8082"
 
 // traceTimeout bounds how long spans may lag behind the request that
 // produced them.
@@ -755,12 +748,12 @@ func attr(attrs []otlpAttr, key string) string {
 // matching. Only dispatch calls matching, and dispatch learns of a ride from the
 // RideRequested event, so that span in the ride's trace proves the traceparent
 // survived the NATS hop.
-const matchingSpan = "matching.rideshare.svc.cluster.local:"
+var matchingSpan = "matching." + appNS + ".svc.cluster.local:"
 
 // assertTraceThroughMesh waits for traceID to hold a span from the ingress
 // gateway, one from the namespace waypoint, and the waypoint's span for
 // matching: one trace per ride across the mesh and the async event hop. The
-// gateway reports service.name "ingress.rideshare". Waypoint spans are
+// gateway reports service.name "ingress.<app namespace>". Waypoint spans are
 // identified by the span attribute istio.canonical_service=waypoint and named
 // after the destination service; their service.name differs between Istio
 // versions.
@@ -784,7 +777,7 @@ func assertTraceThroughMesh(t *testing.T, traceID string) {
 		for _, rs := range tr.Result.ResourceSpans {
 			name := attr(rs.Resource.Attributes, "service.name")
 			services = append(services, name)
-			ingress = ingress || name == "ingress.rideshare"
+			ingress = ingress || name == "ingress."+appNS
 			for _, ss := range rs.ScopeSpans {
 				for _, sp := range ss.Spans {
 					fromWaypoint := attr(sp.Attributes, "istio.canonical_service") == "waypoint"
@@ -841,7 +834,7 @@ func TestForgedRiderHeaderIsOverwritten(t *testing.T) {
 // TestOpsRouteRequiresOpsRole asserts /api/query/ops/* needs a token with the
 // ops realm role.
 func TestOpsRouteRequiresOpsRole(t *testing.T) {
-	const url = queryURL + "/ops/snapshot"
+	url := queryURL + "/ops/snapshot"
 	ops := login(t, "ops", fixturePassword(t))
 	rider1 := demoRider(t, 1)
 

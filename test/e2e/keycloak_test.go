@@ -14,18 +14,17 @@ import (
 	"time"
 )
 
-const (
-	keycloakRealm = "hail"
-	// expectedIssuer is keycloak.publicURL + keycloak.relativePath (the
-	// chart's KC_HOSTNAME) + the realm path.
-	expectedIssuer = "http://localhost:8080/auth/realms/hail"
-)
+const keycloakRealm = "hail"
+
+// expectedIssuer is keycloak.publicURL + keycloak.relativePath (the chart's
+// KC_HOSTNAME) + the realm path.
+var expectedIssuer = gatewayURL + "/auth/realms/" + keycloakRealm
 
 // keycloakCredential returns one key of the keycloak-credentials Secret. It
 // never logs the value.
 func keycloakCredential(t *testing.T, key string) string {
 	t.Helper()
-	enc := kubectlStdout(t, nil, "-n", "rideshare-infra", "get", "secret", "keycloak-credentials",
+	enc := kubectlStdout(t, nil, "-n", infraNS, "get", "secret", "keycloak-credentials",
 		"-o", "jsonpath={.data."+key+"}")
 	value, err := base64.StdEncoding.DecodeString(enc)
 	if err != nil || len(value) == 0 {
@@ -173,7 +172,7 @@ func jwksKids(t *testing.T, baseURL string) []string {
 func TestKeycloakRealmImport(t *testing.T) {
 	const rider = "sim-rider-01"
 
-	port := portForward(t, "rideshare-infra", "keycloak", 8080)
+	port := portForward(t, infraNS, "keycloak", 8080)
 	token := keycloakToken(t, kcURL(port), rider, simRiderPassword(t))
 	if iss := decodeClaims(t, token).Issuer; iss != expectedIssuer {
 		t.Fatalf("token issuer = %q, want %q", iss, expectedIssuer)
@@ -189,18 +188,18 @@ func TestKeycloakRealmImport(t *testing.T) {
 		t.Fatalf("pre-restart token rejected by the gateway: status %d, err %v", status, err)
 	}
 
-	oldPod := kubectl(t, "-n", "rideshare-infra", "get", "pod", "-l", "app=keycloak", "-o", "name")
+	oldPod := kubectl(t, "-n", infraNS, "get", "pod", "-l", "app=keycloak", "-o", "name")
 	if oldPod == "" {
 		t.Fatalf("no keycloak pod found before restart")
 	}
-	kubectl(t, "-n", "rideshare-infra", "delete", "pod", "-l", "app=keycloak")
+	kubectl(t, "-n", infraNS, "delete", "pod", "-l", "app=keycloak")
 
 	eventually(t, "keycloak pod replaced and Ready", keycloakPodReplacedTimeout, func() (bool, error) {
-		name := kubectl(t, "-n", "rideshare-infra", "get", "pod", "-l", "app=keycloak", "-o", "name")
+		name := kubectl(t, "-n", infraNS, "get", "pod", "-l", "app=keycloak", "-o", "name")
 		if name == "" || name == oldPod {
 			return false, fmt.Errorf("no replacement pod yet (have %q)", name)
 		}
-		ready := kubectl(t, "-n", "rideshare-infra", "get", "pod", "-l", "app=keycloak",
+		ready := kubectl(t, "-n", infraNS, "get", "pod", "-l", "app=keycloak",
 			"-o", "jsonpath={.items[0].status.conditions[?(@.type=='Ready')].status}")
 		if ready != "True" {
 			return false, fmt.Errorf("replacement pod %s not Ready yet (ready=%q)", name, ready)
@@ -210,7 +209,7 @@ func TestKeycloakRealmImport(t *testing.T) {
 
 	// The original port-forward tunnels to the deleted pod's IP and is now
 	// dead; open a fresh one, which resolves the Service to the new pod.
-	port2 := portForward(t, "rideshare-infra", "keycloak", 8080)
+	port2 := portForward(t, infraNS, "keycloak", 8080)
 	token2 := keycloakToken(t, kcURL(port2), rider, simRiderPassword(t))
 	if iss := decodeClaims(t, token2).Issuer; iss != expectedIssuer {
 		t.Fatalf("token issuer after restart = %q, want %q", iss, expectedIssuer)
@@ -228,7 +227,7 @@ func TestKeycloakRealmImport(t *testing.T) {
 // realm_access.roles -- kgateway's JWT claim-to-header mapping (a later
 // task) depends on reading them as flat fields.
 func TestKeycloakRealmFlatClaims(t *testing.T) {
-	port := portForward(t, "rideshare-infra", "keycloak", 8080)
+	port := portForward(t, infraNS, "keycloak", 8080)
 
 	// sim-rider-03 is beta per rider-simulator's betaEvery=3 rule
 	// (services/rider-simulator/internal/riders/riders.go).

@@ -517,7 +517,7 @@ func testDrift(t *testing.T, ops rider) {
 		t.Fatalf("%s step 2 does not render scn-pricing-canary-route:\n%s", name, manifest)
 	}
 	kubectlStdout(t, []byte(manifest), "apply", "-f", "-")
-	kubectl(t, "-n", "rideshare", "get", "httproute", "scn-pricing-canary-route")
+	kubectl(t, "-n", appNS, "get", "httproute", "scn-pricing-canary-route")
 
 	if s := scenarioState(t, ops, name); s.CurrentStep != 0 {
 		t.Errorf("%s at step %d with a hand-applied object and no marker, want 0", name, s.CurrentStep)
@@ -538,10 +538,10 @@ func TestOpsAPIRestartKeepsState(t *testing.T) {
 		t.Fatalf("%s at step %d, want 2", name, v.CurrentStep)
 	}
 
-	old := kubectl(t, "-n", "rideshare", "get", "pod", "-l", "app=ops-api", "-o", "name")
-	kubectl(t, "-n", "rideshare", "delete", "pod", "-l", "app=ops-api", "--wait=false")
+	old := kubectl(t, "-n", appNS, "get", "pod", "-l", "app=ops-api", "-o", "name")
+	kubectl(t, "-n", appNS, "delete", "pod", "-l", "app=ops-api", "--wait=false")
 	eventually(t, "new ops-api pod serving", rolloutTimeout, func() (bool, error) {
-		pods := kubectl(t, "-n", "rideshare", "get", "pod", "-l", "app=ops-api",
+		pods := kubectl(t, "-n", appNS, "get", "pod", "-l", "app=ops-api",
 			"-o", `jsonpath={range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}`)
 		if strings.Contains(pods, strings.TrimPrefix(old, "pod/")) {
 			return false, fmt.Errorf("old pod still listed: %s", pods)

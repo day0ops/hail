@@ -1,10 +1,28 @@
 #!/usr/bin/env bash
 # Shared helpers for hack scripts (the app install, the demo controls and
-# the spike): kind provider detection, ko installation, cluster creation and
-# ops-api calls. Sourced, never executed. Callers set BIN_DIR, REPO_ROOT and
-# CONTEXT where noted.
+# the spike): kind provider detection, ko installation, cluster creation,
+# the target cluster and ops-api calls. Sourced, never executed. Callers set
+# BIN_DIR, REPO_ROOT and CONTEXT where noted.
 
 CLUSTER_NAME="${CLUSTER_NAME:-hail}"
+
+# What reset and the end-to-end suites run against. up and down work on the
+# kind cluster $CLUSTER_NAME only.
+export KUBE_CONTEXT="${KUBE_CONTEXT:-kind-$CLUSTER_NAME}"
+export APP_NS="${APP_NS:-rideshare}"
+export INFRA_NS="${INFRA_NS:-rideshare-infra}"
+export PUBLIC_URL="${PUBLIC_URL:-http://localhost:8080}"
+
+# require_target
+# Fails unless kubectl knows $KUBE_CONTEXT, then names what the caller is
+# about to change.
+require_target() {
+  if ! kubectl config get-contexts "$KUBE_CONTEXT" >/dev/null 2>&1; then
+    echo "ERROR: no kubectl context named \"$KUBE_CONTEXT\"." >&2
+    return 1
+  fi
+  echo "Target: context $KUBE_CONTEXT, public URL $PUBLIC_URL"
+}
 
 # detect_kind_provider
 # Honors a caller-set KIND_EXPERIMENTAL_PROVIDER as-is (e.g. set by the
@@ -127,7 +145,7 @@ ops_api_request() {
   local method="$1" path="$2" out="$3" pf_log pf_pid port="" status
   pf_log="$(mktemp)"
   # Port 0 lets kubectl pick a free local port, read back from its output.
-  kubectl --context "$CONTEXT" -n "${APP_NS:-rideshare}" port-forward svc/ops-api :80 >"$pf_log" 2>&1 &
+  kubectl --context "$CONTEXT" -n "$APP_NS" port-forward svc/ops-api :80 >"$pf_log" 2>&1 &
   pf_pid=$!
   for _ in $(seq 1 100); do
     port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$pf_log" | head -n 1)"

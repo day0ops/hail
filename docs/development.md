@@ -42,6 +42,24 @@ After a code change, run `make images && make up`. Never run `make e2e` and `mak
 | `KIND_EXPERIMENTAL_PROVIDER` | detected | Set to `podman` to force Podman. |
 | `SEED_TIME_ZONE` | the computer's time zone | Time zone for the sample ride history. |
 
+### Another cluster
+
+`make e2e`, `make e2e-ui`, `make e2e-lockdown` and `make reset` also run against an install elsewhere. Each one first prints the context and the public address, and stops if kubectl does not know the context. `make up` and `make down` work on the kind cluster only.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `KUBE_CONTEXT` | `kind-$CLUSTER_NAME` | kubectl context of the cluster. |
+| `PUBLIC_URL` | `http://localhost:8080` | Public address of Hail. An `https` address needs a certificate the computer trusts. |
+| `APP_NS` | `rideshare` | Namespace of the Helm release. |
+| `INFRA_NS` | `rideshare-infra` | Namespace of Keycloak and NATS. |
+| `JAEGER_URL` | `http://localhost:8082` | Jaeger query API for the trace check. Set it to empty to skip the check. |
+
+Set `KUBE_CONTEXT` and `PUBLIC_URL` together, so that both name the same install:
+
+```bash
+make e2e KUBE_CONTEXT=my-cluster PUBLIC_URL=https://hail.example.com JAEGER_URL=
+```
+
 ## Local addresses
 
 | Address | What it is |
