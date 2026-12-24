@@ -74,6 +74,8 @@ Then get the load balancer's address and point the DNS name in `keycloak.publicU
 kubectl -n rideshare get gateway ingress
 ```
 
+If the install times out with "Certificate/rideshare/ingress not ready", see why with `kubectl -n rideshare describe certificate ingress`. After an error from the certificate authority, cert-manager waits an hour before it tries again. To retry now, run [`cmctl`](https://cert-manager.io/docs/reference/cmctl/) `renew ingress -n rideshare`, then install again.
+
 ## After either install
 
 This reads the password of `ops`, `demo-rider-1` and `demo-rider-2`:
