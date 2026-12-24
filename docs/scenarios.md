@@ -22,6 +22,8 @@ The console greys out a blocked scenario and names the one blocking it.
 
 ## Presenting
 
+The [demo script](demo-script.md) has a full running order. In short:
+
 - Press **Reset** before you start. The preflight badge should then show no failures. It reports a failure while a scenario is active, which is expected.
 - Fault injection takes 40 to 75 seconds to show on simulated trips. Book a ride yourself to see it in about 10 seconds.
 - Use separate browser profiles, or separate devices, for the presenter and a rider.

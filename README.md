@@ -79,6 +79,7 @@ To let an audience join from their own phones, install Hail on a cluster with a 
 
 ## Documentation
 
+- [Demo script](docs/demo-script.md): what to click and say when presenting, and what to skip when time is short.
 - [Cloud install](docs/cloud-install.md): the field kit and Helm routes, and the chart values that matter.
 - [Architecture](docs/architecture.md): services, namespaces, traffic paths and the event model.
 - [Scenarios](docs/scenarios.md): steps, mesh features used and which scenarios can't run together.

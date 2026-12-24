@@ -82,4 +82,4 @@ This reads the password of `ops`, `demo-rider-1` and `demo-rider-2`:
 kubectl -n rideshare-infra get secret keycloak-credentials -o jsonpath='{.data.FIXTURE_PASSWORD}' | base64 -d
 ```
 
-Open `/ops` on the public address, sign in as `ops` and check that the badge says **Preflight ok**.
+Open `/ops` on the public address, sign in as `ops` and check that the badge says **Preflight ok**. [Demo script](demo-script.md) covers what to do next.
