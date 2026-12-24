@@ -41,7 +41,9 @@ test-integration:
 	TESTCONTAINERS_RYUK_DISABLED=true DOCKER_HOST="$$docker_host" go test -p 1 -count=1 -tags integration ./...
 
 lint: web-deps
-	golangci-lint run ./...
+	set -e; source hack/lib.sh; source deploy/platform/versions.env; \
+	BIN_DIR="$(CURDIR)/bin"; install_golangci_lint
+	bin/golangci-lint run ./...
 	cd web && npm run lint && npm run typecheck
 
 # Builds the OSRM routing image (images/osrm) from the pinned San Francisco

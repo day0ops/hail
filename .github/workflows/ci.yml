@@ -39,10 +39,6 @@ jobs:
       - uses: azure/setup-helm@v5
         with:
           version: ${{ env.HELM_VERSION }}
-      - uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.16.0
-          install-only: true
       - run: make lint
       - run: make test
       - run: make test-integration

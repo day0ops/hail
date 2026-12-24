@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared helpers for hack scripts (the app install, the demo controls and
-# the spike): kind provider detection, ko installation, cluster creation,
+# the spike): kind provider detection, Go tool installs, cluster creation,
 # the target cluster and ops-api calls. Sourced, never executed. Callers set
 # BIN_DIR, REPO_ROOT and CONTEXT where noted.
 
@@ -55,17 +55,27 @@ detect_kind_provider() {
   fi
 }
 
-install_ko() {
-  if [[ -x "$BIN_DIR/ko" ]]; then
-    local have
-    have="$("$BIN_DIR/ko" version 2>/dev/null || true)"
-    if [[ "$have" == "${KO_VERSION#v}" ]]; then
-      echo "ko $KO_VERSION already installed in $BIN_DIR"
-      return
-    fi
+# install_go_tool PACKAGE VERSION VERSION_ARGS...
+# Installs PACKAGE@VERSION into $BIN_DIR unless the binary there already
+# reports VERSION when run with VERSION_ARGS.
+install_go_tool() {
+  local package="$1" version="$2" name="${1##*/}" have
+  shift 2
+  have="$("$BIN_DIR/$name" "$@" 2>/dev/null || true)"
+  if [[ "$have" == "${version#v}" ]]; then
+    echo "$name $version already installed in $BIN_DIR"
+    return
   fi
-  echo "Installing ko $KO_VERSION into $BIN_DIR..."
-  GOBIN="$BIN_DIR" go install "github.com/google/ko@${KO_VERSION}"
+  echo "Installing $name $version into $BIN_DIR..."
+  GOBIN="$BIN_DIR" go install "$package@$version"
+}
+
+install_ko() {
+  install_go_tool github.com/google/ko "$KO_VERSION" version
+}
+
+install_golangci_lint() {
+  install_go_tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint "$GOLANGCI_LINT_VERSION" version --short
 }
 
 go_arch() {
