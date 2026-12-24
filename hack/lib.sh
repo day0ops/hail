@@ -111,6 +111,16 @@ ensure_cluster() {
   kind create cluster --name "$CLUSTER_NAME" --image "$KIND_NODE_IMAGE" --config "$REPO_ROOT/hack/kind.yaml"
 }
 
+# require_git_clone
+# Fails unless REPO_ROOT is a git checkout: the image tags and the check for
+# stale images hash the files git knows.
+require_git_clone() {
+  if ! git -C "$REPO_ROOT" ls-files --error-unmatch hack/lib.sh >/dev/null 2>&1; then
+    echo "ERROR: Hail must be built from a git clone, not a source archive." >&2
+    return 1
+  fi
+}
+
 # image_sources_hash
 # Prints a hash of the working tree files the images are built from,
 # committed or not. Docs, tests and the chart are left out, and so is the
@@ -134,6 +144,7 @@ image_sources_hash() (
 # current sources. Failing here beats waiting out helm's timeout on
 # ImagePullBackOff. Needs REPO_ROOT.
 require_local_images() {
+  require_git_clone || return
   # Captured first: grep -q under pipefail can SIGPIPE the writer.
   local node_images
   node_images="$("$CONTAINER_CLI" exec "${CLUSTER_NAME}-worker" crictl images 2>/dev/null || true)"

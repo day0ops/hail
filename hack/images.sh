@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/lib.sh"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/deploy/platform/versions.env"
 
+require_git_clone
 detect_kind_provider
 mkdir -p "$BIN_DIR"
 export PATH="$BIN_DIR:$PATH"

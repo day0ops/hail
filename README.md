@@ -40,7 +40,7 @@ Riders get an app of their own, on desktop and phone, in light and dark themes.
 
 ## Getting started
 
-You need [Go](https://go.dev/dl/), [Node.js](https://nodejs.org), [Helm](https://helm.sh/docs/intro/install/), [kubectl](https://kubernetes.io/docs/tasks/tools/), [kind](https://kind.sigs.k8s.io/) and either Docker or Podman.
+You need [Go](https://go.dev/dl/), [Node.js](https://nodejs.org), [Helm](https://helm.sh/docs/intro/install/), [kubectl](https://kubernetes.io/docs/tasks/tools/), [kind](https://kind.sigs.k8s.io/) and either Docker or Podman. Clone the repository with git: the images can't be built from a source archive.
 
 ```bash
 make images   # build the images and load them into a kind cluster

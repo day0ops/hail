@@ -46,7 +46,7 @@ type sandbox struct {
 func newSandbox(t *testing.T) *sandbox {
 	t.Helper()
 	s := &sandbox{dir: t.TempDir()}
-	for _, f := range []string{"hack/lib.sh", "hack/images.sh", "hack/up.sh", "hack/platform.sh", "deploy/platform/versions.env"} {
+	for _, f := range []string{"hack/lib.sh", "hack/images.sh", "hack/up.sh", "hack/platform.sh", "hack/data-tag.sh", "deploy/platform/versions.env"} {
 		data, err := os.ReadFile(filepath.Join("..", f))
 		if err != nil {
 			t.Fatal(err)
@@ -331,5 +331,30 @@ cat "$file"`, "bash", version)
 	}
 	if out, err := fetch("v2"); err != nil {
 		t.Errorf("unlisted file: %v:\n%s", err, out)
+	}
+}
+
+// TestSourceArchiveIsRefused checks the scripts that hash the sources say
+// they need a git clone, before they touch the cluster.
+func TestSourceArchiveIsRefused(t *testing.T) {
+	const message = "ERROR: Hail must be built from a git clone, not a source archive."
+	for _, c := range []struct{ name, script string }{
+		{"make images", "hack/images.sh"},
+		{"make up", "hack/up.sh"},
+		{"data tag", "hack/data-tag.sh"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSandbox(t)
+			if err := os.RemoveAll(filepath.Join(s.dir, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			out, err := s.run(t, c.script)
+			if err == nil || !strings.Contains(out, message) || strings.Contains(out, "fatal:") {
+				t.Errorf("err %v, want only %q:\n%s", err, message, out)
+			}
+			if log := s.log(t); log != "" {
+				t.Errorf("work started:\n%s", log)
+			}
+		})
 	}
 }

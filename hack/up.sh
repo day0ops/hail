@@ -15,6 +15,10 @@ source "$SCRIPT_DIR/platform.sh"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/deploy/platform/versions.env"
 
+if [[ -z "${HAIL_VERSION:-}" ]]; then
+  require_git_clone
+fi
+
 detect_kind_provider
 ensure_cluster
 
