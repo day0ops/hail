@@ -143,3 +143,69 @@ func TestPublishedReleaseIsNotOverwritten(t *testing.T) {
 		}
 	}
 }
+
+// TestReleaseTag checks the release workflow tags the next version, and
+// finishes a version whose tag was pushed but never released.
+func TestReleaseTag(t *testing.T) {
+	git := func(t *testing.T, dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "tag.gpgsign=false", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v:\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	for _, c := range []struct {
+		name string
+		// tags are the tags of the commit before HEAD, headTag is HEAD's.
+		tags     []string
+		headTag  string
+		releases string
+		bump     string
+		want     string
+	}{
+		{"first", nil, "", "", "minor", "v0.1.0"},
+		{"patch", []string{"v0.1.0"}, "", "v0.1.0", "patch", "v0.1.1"},
+		{"major", []string{"v0.1.0", "osm-extract-1"}, "", "v0.1.0", "major", "v1.0.0"},
+		{"unreleased tag on HEAD", []string{"v0.1.0"}, "v0.1.1", "v0.1.0", "patch", "v0.1.1"},
+		{"released tag on HEAD", []string{"v0.1.0"}, "v0.1.1", "v0.1.1 v0.1.0", "patch", "v0.1.2"},
+		{"unreleased tag on an older commit", []string{"v0.1.1"}, "", "v0.1.0", "patch", "v0.1.2"},
+		{"no answer", []string{"v0.1.0"}, "v0.1.1", "error", "patch", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			origin, dir := t.TempDir(), t.TempDir()
+			git(t, origin, "init", "-q", "--bare")
+			git(t, dir, "init", "-q")
+			git(t, dir, "remote", "add", "origin", origin)
+			git(t, dir, "commit", "-q", "--allow-empty", "-m", "a")
+			for _, tag := range c.tags {
+				git(t, dir, "tag", tag)
+			}
+			git(t, dir, "commit", "-q", "--allow-empty", "-m", "b")
+			if c.headTag != "" {
+				git(t, dir, "tag", c.headTag)
+			}
+			git(t, dir, "push", "-q", "--tags", "origin", "HEAD")
+
+			out, _, outputs, err := runStep(t, "release.yml", "Choose the version", dir, "BUMP_TYPE="+c.bump, "RELEASES="+c.releases)
+			if c.want == "" {
+				if err == nil {
+					t.Fatalf("chose %q without knowing the releases", outputs)
+				}
+				return
+			}
+			if err != nil || outputs != "tag="+c.want {
+				t.Fatalf("outputs %q, err %v, want %s:\n%s", outputs, err, c.want, out)
+			}
+			out, calls, _, err := runStep(t, "release.yml", "Push the tag and publish it", dir, "TAG="+c.want)
+			if err != nil || calls != "gh workflow run ci.yml --ref "+c.want {
+				t.Errorf("err %v, calls %q:\n%s", err, calls, out)
+			}
+			if head, tagged := git(t, dir, "rev-parse", "HEAD"), git(t, origin, "rev-parse", c.want); head != tagged {
+				t.Errorf("origin has %s at %s, want HEAD %s", c.want, tagged, head)
+			}
+		})
+	}
+}

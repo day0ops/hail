@@ -108,3 +108,21 @@ kubectl -n rideshare-infra get secret keycloak-credentials -o jsonpath='{.data.F
 Keycloak imports the realm only once. After each `helm upgrade` or `helm rollback`, a Job updates the display name, the login theme and the public address of `hail-web`, and leaves everything else in the realm alone. Rolling back to chart `0.1.0` does not run it. For any other change to `deploy/chart/templates/keycloak-realm.yaml`, run `make down && make images && make up`.
 
 `helm upgrade` fails if you set a different `keycloak.testPasswords` value, because Keycloak would keep the old password. It also fails on an install from before generated credentials: delete that install and start again.
+
+## Releases
+
+CI publishes images and a chart for every commit on `main`, tagged `sha-` and the first 12 digits of the commit. To release a version, wait until `ci` has passed on the latest `main` commit, then run the `release` workflow with the part of the version to raise:
+
+```bash
+gh workflow run release.yml --ref main -f bump_type=patch
+```
+
+It pushes the next `v*` tag and starts `ci` on it, which tests again, publishes the images and the chart, and creates the GitHub release. The release appears only when everything else is published.
+
+| What happened | What to do |
+|---|---|
+| The tag exists but has no GitHub release, and `main` has not moved | Run `release` again. It finishes that version and ignores `bump_type`. |
+| The same, but `main` has newer commits | Run `ci` on the tag, such as `gh workflow run ci.yml --ref v0.1.1`. |
+| `ci` can't pass on the tag, because the code needs a fix | Fix it on `main` and run `release` again. That version is skipped. |
+
+`ci` refuses a tag that already has a GitHub release, so a published version never changes.

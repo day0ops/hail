@@ -37,12 +37,22 @@ jobs:
             echo "::error::ci has not passed on $GITHUB_SHA"
             exit 1
           fi
-      - name: Compute the next version
+      - name: Choose the version
         id: version
         env:
           BUMP_TYPE: ${{ inputs.bump_type }}
         run: |
           latest="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.0.0)"
+          # A tag on this commit without a release is from a run that failed
+          # before publishing. Finish that version instead of skipping it.
+          if [[ -n "$(git tag --points-at HEAD --list "$latest")" ]]; then
+            releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+            if ! grep -qxF "$latest" <<<"$releases"; then
+              echo "$latest was never released, publishing it"
+              echo "tag=$latest" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           IFS=. read -r major minor patch <<<"${latest#v}"
           case "$BUMP_TYPE" in
             major) major=$((major + 1)); minor=0; patch=0 ;;
@@ -56,6 +66,8 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          git tag "$TAG"
-          git push origin "$TAG"
+          if [[ -z "$(git tag --list "$TAG")" ]]; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
           gh workflow run ci.yml --ref "$TAG"
