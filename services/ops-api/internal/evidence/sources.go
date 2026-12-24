@@ -24,7 +24,7 @@ const (
 	// promEvery matches Prometheus's 5 s scrape interval.
 	promEvery    = 5 * time.Second
 	promTimeout  = 4 * time.Second
-	podsEvery    = 2 * time.Second
+	podsEvery    = time.Second // query-service can be back within two
 	podsTimeout  = 2 * time.Second
 	querySvcPods = "app=query-service"
 )
