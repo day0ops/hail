@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/day0ops/hail/pkg/natsx"
 	"github.com/day0ops/hail/pkg/sim"
@@ -56,17 +57,10 @@ func (f *Feed) Ready() bool {
 // Run follows both sources until ctx is done (returning nil) or either
 // stops for any other reason (returning an error).
 func (f *Feed) Run(ctx context.Context) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	errc := make(chan error, 2)
-	go func() { errc <- f.followRides(ctx) }()
-	go func() { errc <- f.watchPositions(ctx) }()
-
-	err := <-errc
-	cancel()
-	<-errc
-	return err
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return f.followRides(ctx) })
+	g.Go(func() error { return f.watchPositions(ctx) })
+	return g.Wait()
 }
 
 func (f *Feed) followRides(ctx context.Context) error {
