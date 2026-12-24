@@ -27,9 +27,9 @@ The chart is at `oci://australia-southeast1-docker.pkg.dev/field-engineering-apa
 |---|---|
 | Istio in ambient mode | Set `meshConfig.pathNormalization.normalization` to `MERGE_SLASHES`, so a doubled slash can't get past a path rule. |
 | Gateway API CRDs | Install them before kgateway. |
-| kgateway 2.5 or newer | Set `waypoint.enabled=true` and `controller.extraEnv.KGW_ENABLE_ISTIO_INTEGRATION=true`. |
+| kgateway 2.5 or newer | Set `waypoint.enabled=true` and `controller.extraEnv.KGW_ENABLE_ISTIO_INTEGRATION=true`. `make up` and the field kit also label its namespace `istio.io/dataplane-mode=ambient`, and Hail is only tested that way. |
 | Prometheus | It must run in the mesh, because the policies admit it by its workload identity. It must scrape the waypoints as well as Hail's pods. |
-| An OTLP gRPC trace collector | Its namespace must exist. The chart adds a `ReferenceGrant` there. |
+| An OTLP gRPC trace collector | Its namespace must exist. The chart adds a `ReferenceGrant` there and sends it the ingress spans. For the waypoint spans, add the collector to `meshConfig.extensionProviders` and create a `Telemetry` resource in `istio-system` that uses it. Otherwise traces only show the ingress. |
 | NetworkPolicy enforcement | Without it the preflight check `stub-isolation` fails, and pods can go around the egress waypoint. |
 | A default StorageClass | NATS, Postgres and the map tile cache each claim a 2Gi volume. |
 | A TLS certificate | Either cert-manager with a `ClusterIssuer`, or your own TLS Secret in the release namespace. |
@@ -57,6 +57,8 @@ Leave `keycloak.testPasswords` empty, so that the chart generates the passwords.
 
 ### Install
 
+Only `helm install` and `helm upgrade` work. The chart reads its generated passwords and keys back from the cluster, so `helm template | kubectl apply`, or a GitOps tool that renders charts without access to the cluster, replaces them on every sync. Keycloak and Postgres keep the first ones, so sign-in and the ride history then fail.
+
 Put your values in `cloud-values.yaml`. The chart contains its own namespace, so create it first and let Helm take it over:
 
 ```bash
@@ -74,7 +76,20 @@ Then get the load balancer's address and point the DNS name in `keycloak.publicU
 kubectl -n rideshare get gateway ingress
 ```
 
+This order needs an issuer that uses DNS-01. Helm 4 waits for the certificate, and an HTTP-01 issuer can't issue it until the DNS name points at the load balancer, so the first install would time out.
+
 If the install times out with "Certificate/rideshare/ingress not ready", see why with `kubectl -n rideshare describe certificate ingress`. After an error from the certificate authority, cert-manager waits an hour before it tries again. To retry now, run [`cmctl`](https://cert-manager.io/docs/reference/cmctl/) `renew ingress -n rideshare`, then install again.
+
+### Uninstall
+
+This deletes all of Hail's namespaces, with their volumes and data:
+
+```bash
+helm uninstall hail --namespace rideshare --wait --timeout 10m
+kubectl -n rideshare wait service -l gateway.networking.k8s.io/gateway-name=ingress --for=delete --timeout=10m
+```
+
+Helm ends with "Failed to purge the release: release: not found". That is expected: the chart contains the namespace where Helm keeps its record of the release. Keep your cloud's load balancer controller installed until the second command finishes, because nothing else can delete the load balancer.
 
 ## After either install
 

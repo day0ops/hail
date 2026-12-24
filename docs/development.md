@@ -105,6 +105,9 @@ This reads the password of `demo-rider-1`, `demo-rider-2` and `ops` on any insta
 kubectl -n rideshare-infra get secret keycloak-credentials -o jsonpath='{.data.FIXTURE_PASSWORD}' | base64 -d
 ```
 
+> [!WARNING]
+> `helm get manifest hail` and `helm get all hail` print every generated password and key, the signing key included, in base64. Don't share their output, and treat access to the Secrets in `rideshare` as access to all of them.
+
 Keycloak imports the realm only once. After each `helm upgrade` or `helm rollback`, a Job updates the display name, the login theme and the public address of `hail-web`, and leaves everything else in the realm alone. Rolling back to chart `0.1.0` does not run it. For any other change to `deploy/chart/templates/keycloak-realm.yaml`, run `make down && make images && make up`.
 
 `helm upgrade` fails if you set a different `keycloak.testPasswords` value, because Keycloak would keep the old password. It also fails on an install from before generated credentials: delete that install and start again.
@@ -121,7 +124,7 @@ It pushes the next `v*` tag and starts `ci` on it, which tests again, publishes 
 
 | What happened | What to do |
 |---|---|
-| The tag exists but has no GitHub release, and `main` has not moved | Run `release` again. It finishes that version and ignores `bump_type`. |
+| `release` or `ci` failed after the tag was pushed, and `main` has not moved | Run `release` again. It finishes that version and ignores `bump_type`. |
 | The same, but `main` has newer commits | Run `ci` on the tag, such as `gh workflow run ci.yml --ref v0.1.1`. |
 | `ci` can't pass on the tag, because the code needs a fix | Fix it on `main` and run `release` again. That version is skipped. |
 
