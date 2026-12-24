@@ -1241,3 +1241,41 @@ func TestOutsideStackSettingsRequired(t *testing.T) {
 		}
 	}
 }
+
+// TestTilesIsNotRestartedWhileCold checks that no probe restarts the tiles
+// pod for a cache it cannot fill, as when it starts offline.
+func TestTilesIsNotRestartedWhileCold(t *testing.T) {
+	type probe struct {
+		HTTPGet struct {
+			Path string `json:"path"`
+		} `json:"httpGet"`
+	}
+	type tilesDeployment struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Readiness probe  `json:"readinessProbe"`
+						Liveness  probe  `json:"livenessProbe"`
+						Startup   *probe `json:"startupProbe"`
+					} `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	for _, d := range ofKind[tilesDeployment](t, render(t), "Deployment") {
+		if d.Metadata.Name != "tiles" {
+			continue
+		}
+		c := d.Spec.Template.Spec.Containers[0]
+		if c.Readiness.HTTPGet.Path != "/readyz" || c.Liveness.HTTPGet.Path != "/healthz" || c.Startup != nil {
+			t.Errorf("probes: readiness %q, liveness %q, startup set %t; want /readyz, /healthz and none",
+				c.Readiness.HTTPGet.Path, c.Liveness.HTTPGet.Path, c.Startup != nil)
+		}
+		return
+	}
+	t.Fatal("no tiles Deployment rendered")
+}

@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/day0ops/hail/pkg/httpx"
 	"github.com/day0ops/hail/services/tiles/internal/cache"
 	"github.com/day0ops/hail/services/tiles/internal/warm"
 )
@@ -316,31 +318,47 @@ func TestColdMissWithUpstreamDownIs502(t *testing.T) {
 	}
 }
 
-// TestReadyOnlyAfterWarm drives the warmer against a proxy whose upstream
-// starts down: it must not report ready until the upstream returns and the
-// whole set is cached.
-func TestReadyOnlyAfterWarm(t *testing.T) {
+// TestColdStart drives the warmer against a proxy whose upstream starts
+// down with an empty cache: it becomes ready but cold, serves without
+// claiming to be warm, and is warm once the upstream answers.
+func TestColdStart(t *testing.T) {
 	up := newUpstream(t)
 	up.down.Store(true)
 	p := newProxy(t, up, t.TempDir())
 
 	items := append(warm.Tiles(warm.BBox{}, -1, 2), warm.Assets([]string{"Noto Sans Regular"}, "sprites/ofm_f/ofm")...)
 	w := warm.New(p, items)
-	sleeps := 0
-	w.Sleep = func(_ context.Context, _ time.Duration) error {
-		sleeps++
-		if w.Ready() {
-			t.Error("ready while upstream is down")
+	h := httpx.NewServer(":0", p.Handler(), w.Ready).Handler
+	readyz := func() int { return get(h, "/readyz").Code }
+
+	var states []warm.State
+	w.Sleep = func(context.Context, time.Duration) error {
+		states = append(states, w.State())
+		wantReady := http.StatusServiceUnavailable
+		if w.State() == warm.Cold {
+			wantReady = http.StatusOK
+			if rec := get(h, "/tiles/planet.json"); rec.Code != http.StatusBadGateway {
+				t.Errorf("TileJSON while cold: status %d, want 502", rec.Code)
+			}
 		}
-		up.down.Store(false)
+		if got := readyz(); got != wantReady {
+			t.Errorf("%s: /readyz = %d, want %d", w.State(), got, wantReady)
+		}
+		if len(states) == 5 {
+			up.down.Store(false)
+		}
 		return nil
 	}
 
 	if err := w.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if sleeps != 1 || !w.Ready() {
-		t.Errorf("sleeps = %d, ready = %v, want 1 and true", sleeps, w.Ready())
+	want := []warm.State{warm.Warming, warm.Warming, warm.Cold, warm.Cold, warm.Cold}
+	if !slices.Equal(states, want) {
+		t.Errorf("states while the upstream was down = %v, want %v", states, want)
+	}
+	if w.State() != warm.Warm || readyz() != http.StatusOK {
+		t.Errorf("after the upstream answers: state %s, /readyz %d, want warm and 200", w.State(), readyz())
 	}
 	for _, it := range items {
 		key := it.Asset

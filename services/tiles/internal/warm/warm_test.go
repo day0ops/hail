@@ -95,7 +95,7 @@ func (f *fakeTarget) Asset(context.Context, string) (int64, error)       { retur
 // exponentially without real sleeping and that readiness waits for the
 // whole set.
 func TestRunRetriesWithBackoffUntilReady(t *testing.T) {
-	ft := &fakeTarget{failFirst: 3}
+	ft := &fakeTarget{failFirst: 2}
 	items := Tiles(BBox{}, -1, 1)
 	w := New(ft, items)
 
@@ -113,8 +113,8 @@ func TestRunRetriesWithBackoffUntilReady(t *testing.T) {
 	if err := w.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !w.Ready() {
-		t.Error("not ready after Run")
+	if w.State() != Warm {
+		t.Errorf("state after Run = %s, want warm", w.State())
 	}
 	if len(sleeps) == 0 || sleeps[0] != time.Second {
 		t.Errorf("sleeps = %v, want a first backoff of 1s", sleeps)

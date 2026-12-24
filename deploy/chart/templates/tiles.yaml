@@ -77,13 +77,8 @@ spec:
           volumeMounts:
             - name: cache
               mountPath: /cache
-          # Readiness waits for the first warm, which downloads the whole set.
-          startupProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            periodSeconds: 10
-            failureThreshold: 60
+          # Waits for the first warm, which downloads the whole set, or for the
+          # upstream to fail. No startupProbe: a restart helps with neither.
           readinessProbe:
             httpGet:
               path: /readyz

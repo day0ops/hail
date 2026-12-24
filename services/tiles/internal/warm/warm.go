@@ -22,7 +22,27 @@ const (
 	backoffBase     = time.Second
 	backoffMax      = time.Minute
 	blockedLogEvery = 30 * time.Second
+	// coldAfter is how many failed passes make the proxy serve without a
+	// complete warm set.
+	coldAfter = 3
 )
+
+// State is how much of the warm set is cached.
+type State int32
+
+const (
+	// Warming is the first attempt to cache the set. The proxy is not ready.
+	Warming State = iota
+	// Cold means the upstream does not answer and the set is incomplete. The
+	// proxy is ready, serves what it has, and keeps trying.
+	Cold
+	// Warm means the whole set is cached.
+	Warm
+)
+
+func (s State) String() string {
+	return [...]string{"warming", "cold", "warm"}[s]
+}
 
 // glyphRanges are the 256-codepoint glyph ranges warmed per font stack:
 // Basic Latin through Cyrillic-adjacent extended blocks (0-1279).
@@ -144,7 +164,7 @@ type Warmer struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 	Now   func() time.Time
 
-	ready atomic.Bool
+	state atomic.Int32
 	done  atomic.Int64
 	bytes atomic.Int64
 }
@@ -165,11 +185,16 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Ready reports whether the whole warm set is cached.
-func (w *Warmer) Ready() bool { return w.ready.Load() }
+// State returns how much of the warm set is cached.
+func (w *Warmer) State() State { return State(w.state.Load()) }
 
-// Run warms until the set is complete (then Ready is true) or ctx ends. It
-// retries failures with capped exponential backoff.
+// Ready reports whether the proxy should get traffic: the set is cached, or
+// the upstream does not answer and waiting longer would not help.
+func (w *Warmer) Ready() bool { return w.State() != Warming }
+
+// Run warms until the set is complete (then State is Warm) or ctx ends. It
+// retries failures with capped exponential backoff, and is Cold from the
+// third one on.
 func (w *Warmer) Run(ctx context.Context) error {
 	start := w.Now()
 	var lastBlocked time.Time
@@ -177,7 +202,7 @@ func (w *Warmer) Run(ctx context.Context) error {
 	pending := w.items
 	bootstrapped := false
 
-	for {
+	for failures := 1; ; failures++ {
 		var err error
 		if !bootstrapped {
 			if err = w.target.Bootstrap(ctx); err == nil {
@@ -199,13 +224,17 @@ func (w *Warmer) Run(ctx context.Context) error {
 			lastBlocked = now
 			log.Print(blockedMessage(err))
 		}
+		if failures == coldAfter {
+			w.state.Store(int32(Cold))
+			log.Print("tiles: ready but cold: serving what is cached until the upstream answers")
+		}
 		if err := w.Sleep(ctx, backoff); err != nil {
 			return err
 		}
 		backoff = min(backoff*2, backoffMax)
 	}
 
-	w.ready.Store(true)
+	w.state.Store(int32(Warm))
 	log.Printf("tiles: warm complete: %d entries, %d bytes, %s", w.done.Load(), w.bytes.Load(), w.Now().Sub(start).Round(time.Millisecond))
 	return nil
 }

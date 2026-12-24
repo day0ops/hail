@@ -2,7 +2,9 @@
 // glyphs, sprites and TileJSON to the rider web app from a disk cache, so
 // the browser never talks to a third party and the map keeps working when
 // the upstream is unreachable. It warms the service area and low zooms at
-// startup and reports ready once that set is cached.
+// startup and reports ready once that set is cached, or once the upstream has
+// failed often enough that waiting is pointless. GET /state tells the two
+// apart: "warm" or "cold".
 package main
 
 import (
@@ -91,7 +93,12 @@ func run() error {
 	}
 	w := warm.New(p, items)
 
-	srv := httpx.NewServer(":"+port, p.Handler(), w.Ready)
+	mux := http.NewServeMux()
+	mux.Handle("/", p.Handler())
+	mux.HandleFunc("GET /state", func(rw http.ResponseWriter, _ *http.Request) {
+		httpx.WriteJSON(rw, http.StatusOK, map[string]string{"state": w.State().String()})
+	})
+	srv := httpx.NewServer(":"+port, mux, w.Ready)
 	metricsSrv := httpx.NewMetricsServer(httpx.MetricsAddr())
 	go func() {
 		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
