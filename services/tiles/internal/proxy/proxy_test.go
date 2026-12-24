@@ -24,6 +24,7 @@ const publicURL = "https://app.example.test"
 type fakeUpstream struct {
 	srv     *httptest.Server
 	down    atomic.Bool
+	retire  atomic.Bool // only the current version has tiles
 	version atomic.Value
 
 	mu   sync.Mutex
@@ -55,6 +56,10 @@ func (f *fakeUpstream) serve(w http.ResponseWriter, r *http.Request) {
 			"tiles":    []string{f.srv.URL + "/planet/" + f.version.Load().(string) + "/{z}/{x}/{y}.pbf"},
 		}
 		_ = json.NewEncoder(w).Encode(tj)
+	case f.retire.Load() && strings.HasPrefix(r.URL.Path, "/planet/") &&
+		!strings.HasPrefix(r.URL.Path, "/planet/"+f.version.Load().(string)+"/"),
+		strings.HasSuffix(r.URL.Path, "/8/8/8.pbf"):
+		http.NotFound(w, r)
 	case strings.HasSuffix(r.URL.Path, "/9/9/9.pbf"):
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(r.URL.Path, "/planet/"):
@@ -158,6 +163,80 @@ func TestVersionPinnedAcrossUpstreamChange(t *testing.T) {
 	}
 	if n := up.count("/planet/v1/3/1/1.pbf"); n != 1 {
 		t.Errorf("upstream tile fetched %d times, want 1", n)
+	}
+}
+
+// TestRetiredVersionIsReplaced retires the pinned version upstream: a new
+// tile makes the proxy pin the current one, and a page that still holds the
+// old URLs keeps working, also after a restart.
+func TestRetiredVersionIsReplaced(t *testing.T) {
+	up := newUpstream(t)
+	dir := t.TempDir()
+	p := newProxy(t, up, dir)
+	h := p.Handler()
+	if err := p.Bootstrap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cached := get(h, "/tiles/v/v1/3/1/1.pbf").Body.String()
+
+	up.version.Store("v2")
+	up.retire.Store(true)
+	var wg sync.WaitGroup
+	for y := range 8 {
+		wg.Go(func() {
+			target := fmt.Sprintf("/tiles/v/v1/3/2/%d.pbf", y)
+			want := fmt.Sprintf("tile:/planet/v2/3/2/%d.pbf", y)
+			if rec := get(h, target); rec.Code != http.StatusOK || rec.Body.String() != want {
+				t.Errorf("%s: status %d, body %q, want 200 and %q", target, rec.Code, rec.Body, want)
+			}
+		})
+	}
+	wg.Wait()
+	if n := up.count("/planet"); n != 2 {
+		t.Errorf("version document fetched %d times, want 2 (start and retirement)", n)
+	}
+
+	for name, h := range map[string]http.Handler{"same process": h, "after restart": newProxy(t, up, dir).Handler()} {
+		if rec := get(h, "/tiles/planet.json"); !strings.Contains(rec.Body.String(), "/tiles/v/v2/") {
+			t.Errorf("%s: TileJSON = %s, want v2", name, rec.Body)
+		}
+		for version, cacheControl := range map[string]string{"v1": shortCache, "v2": immutableCache} {
+			rec := get(h, "/tiles/v/"+version+"/3/1/1.pbf")
+			if rec.Code != http.StatusOK || rec.Body.String() != cached {
+				t.Errorf("%s: cached tile by %s URL: status %d, body %q", name, version, rec.Code, rec.Body)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != cacheControl {
+				t.Errorf("%s: %s URL Cache-Control = %q, want %q", name, version, got, cacheControl)
+			}
+		}
+		if rec := get(h, "/tiles/v/v0/3/1/1.pbf"); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: never pinned version status = %d, want 404", name, rec.Code)
+		}
+	}
+}
+
+// TestMissingTileChecksVersionOnce checks that a tile the current version
+// does not have stays a 404 and does not refetch the version document each
+// time.
+func TestMissingTileChecksVersionOnce(t *testing.T) {
+	up := newUpstream(t)
+	clock := time.Unix(1000, 0)
+	p := newProxyWith(t, up, t.TempDir(), func(c *Config) { c.Now = func() time.Time { return clock } })
+	if err := p.Bootstrap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if rec := get(p.Handler(), "/tiles/v/v1/8/8/8.pbf"); rec.Code != http.StatusNotFound {
+			t.Errorf("status = %d, want 404", rec.Code)
+		}
+	}
+	if n := up.count("/planet"); n != 2 {
+		t.Errorf("version document fetched %d times, want 2 (start and one check)", n)
+	}
+	clock = clock.Add(recheckAfter)
+	get(p.Handler(), "/tiles/v/v1/8/8/8.pbf")
+	if n := up.count("/planet"); n != 3 {
+		t.Errorf("version document fetched %d times after the wait, want 3", n)
 	}
 }
 

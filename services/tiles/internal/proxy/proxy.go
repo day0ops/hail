@@ -1,7 +1,8 @@
 // Package proxy serves OpenFreeMap vector tiles, glyphs, sprites and the
 // TileJSON from a disk cache, fetching from the upstream only on a miss. The
 // browser only ever talks to this proxy, and the upstream planet version is
-// pinned on first use so cached tiles stay consistent.
+// pinned on first use so cached tiles stay consistent. The pin moves only when
+// the upstream retires that version; tiles cached before then are kept.
 package proxy
 
 import (
@@ -17,6 +18,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +32,8 @@ import (
 const (
 	tileJSONKey = "planet.json"
 	versionKey  = "version"
+	// retiredKey lists the versions pinned before, one per line.
+	retiredKey = "retired"
 
 	// maxBody bounds one upstream response held in memory.
 	maxBody = 32 << 20
@@ -47,6 +51,9 @@ const (
 	// failThreshold is the consecutive on-demand upstream failures that
 	// open the fail-fast window.
 	failThreshold = 3
+	// recheckAfter spaces the version checks caused by tiles the current
+	// version does not have.
+	recheckAfter = time.Minute
 	// fallbackMaxZoom applies when the upstream TileJSON has no maxzoom.
 	fallbackMaxZoom = 22
 )
@@ -95,6 +102,10 @@ type Proxy struct {
 
 	mu      sync.RWMutex
 	version string
+	retired []string
+
+	repinMu   sync.Mutex
+	nextCheck time.Time // guarded by repinMu
 
 	maxZoom   atomic.Int32 // -1 until the TileJSON is known
 	onDemand  budget
@@ -199,11 +210,16 @@ func New(cfg Config, c *cache.Cache) (*Proxy, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("proxy: read pinned version: %w", err)
 	}
+	old, err := c.Get(retiredKey)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("proxy: read retired versions: %w", err)
+	}
+	p.retired = strings.Fields(string(old))
 	if tj, err := c.Get(tileJSONKey); err == nil {
 		p.setMaxZoom(tj)
 	}
 	if err := c.Walk(func(key string, size int64) {
-		if key != tileJSONKey && key != versionKey && !p.isWarm(key) {
+		if key != tileJSONKey && key != versionKey && key != retiredKey && !p.isWarm(key) {
 			p.onDemand.used.Add(size)
 		}
 	}); err != nil {
@@ -286,6 +302,59 @@ func (p *Proxy) pinned() string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.version
+}
+
+// isRetired reports whether v was pinned before the current version.
+func (p *Proxy) isRetired(v string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return slices.Contains(p.retired, v)
+}
+
+// repin is called when the upstream has no tile for version old. If the
+// upstream has moved on, it pins the new version. It returns the version to
+// use, which is old when nothing changed.
+func (p *Proxy) repin(ctx context.Context, src source, old string) (string, error) {
+	p.repinMu.Lock()
+	defer p.repinMu.Unlock()
+	if v := p.pinned(); v != old {
+		return v, nil
+	}
+	if p.cfg.Now().Before(p.nextCheck) {
+		return old, nil
+	}
+	body, err := src.get(ctx, "/planet")
+	if err != nil {
+		return "", fmt.Errorf("proxy: check upstream version: %w", err)
+	}
+	v, err := upstreamVersion(body, p.cfg.Upstream)
+	if err != nil {
+		return "", err
+	}
+	if v == old {
+		p.nextCheck = p.cfg.Now().Add(recheckAfter)
+		return old, nil
+	}
+
+	p.mu.RLock()
+	retired := append(slices.DeleteFunc(slices.Clone(p.retired), func(r string) bool { return r == v }), old)
+	p.mu.RUnlock()
+	// The version goes last: until it is written, a restart repeats the switch.
+	for _, e := range []struct{ key, data string }{
+		{retiredKey, strings.Join(retired, "\n")},
+		{tileJSONKey, string(body)},
+		{versionKey, v},
+	} {
+		if err := p.cache.Put(e.key, []byte(e.data)); err != nil {
+			return "", err
+		}
+	}
+	p.mu.Lock()
+	p.version, p.retired = v, retired
+	p.mu.Unlock()
+	p.setMaxZoom(body)
+	log.Printf("tiles: upstream retired version %s, pinned %s", old, v)
+	return v, nil
 }
 
 // Handler returns the HTTP handler for the /tiles/ routes.
@@ -387,8 +456,22 @@ func (p *Proxy) tile(ctx context.Context, z, x, y int, src source) ([]byte, erro
 	}
 	v := p.pinned()
 	key := TileKey(z, x, y)
-	return p.do(key, src, func() ([]byte, error) {
+	get := func(v string) ([]byte, error) {
 		return src.get(ctx, fmt.Sprintf("/planet/%s/%d/%d/%d.pbf", v, z, x, y))
+	}
+	return p.do(key, src, func() ([]byte, error) {
+		data, err := get(v)
+		if !errors.Is(err, errNotFound) {
+			return data, err
+		}
+		current, repinErr := p.repin(ctx, src, v)
+		if repinErr != nil {
+			return nil, repinErr
+		}
+		if current == v {
+			return nil, err
+		}
+		return get(current)
 	})
 }
 
@@ -495,7 +578,10 @@ func (p *Proxy) serveTile(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid_tile", "tile path must be {z}/{x}/{y}.pbf")
 		return
 	}
-	if v := r.PathValue("version"); !versionRE.MatchString(v) || v != p.pinned() {
+	// A page opened before a version was retired keeps asking for it, and gets
+	// the current tiles.
+	v := r.PathValue("version")
+	if v != p.pinned() && !p.isRetired(v) {
 		httpx.WriteError(w, http.StatusNotFound, "unknown_version", "tile version is not the pinned version")
 		return
 	}
@@ -513,7 +599,11 @@ func (p *Proxy) serveTile(w http.ResponseWriter, r *http.Request) {
 		writeFetchError(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", immutableCache)
+	cacheControl := immutableCache
+	if v != p.pinned() {
+		cacheControl = shortCache
+	}
+	w.Header().Set("Cache-Control", cacheControl)
 	if len(data) == 0 {
 		w.WriteHeader(http.StatusNoContent)
 		return
