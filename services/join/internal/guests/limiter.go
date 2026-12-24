@@ -26,8 +26,11 @@ type IPLimiter struct {
 }
 
 type ipBucket struct {
-	ip     string
-	lim    *rate.Limiter
+	ip  string
+	lim *rate.Limiter
+	// inFlight counts admitted codes not yet known to be right or wrong.
+	inFlight int
+	// spent is when the bucket was last asked for or spent a token.
 	spent  time.Time
 	logged bool
 }
@@ -49,46 +52,67 @@ func NewIPLimiter(limit rate.Limit, burst, max int) *IPLimiter {
 	}
 }
 
-// Take reserves one token from ip's bucket and returns a refund that gives
-// it back, for a caller that turns out not to need it. It returns a
-// *RateLimitedError when the bucket is empty.
-func (l *IPLimiter) Take(ip string, now time.Time) (refund func(), err error) {
+// Take admits one code from ip for checking. It counts as in flight until the
+// caller reports, exactly once, whether the code was wrong; only a wrong code
+// spends a token. Take returns a *RateLimitedError when the codes in flight
+// could spend every token left, so they can never spend more than the bucket
+// holds.
+func (l *IPLimiter) Take(ip string, now time.Time) (settle func(wrong bool, now time.Time), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b := l.bucket(ip, now)
-	r := b.lim.ReserveN(now, 1)
-	if !r.OK() {
-		return nil, &RateLimitedError{RetryAfter: time.Second}
-	}
-	if d := r.DelayFrom(now); d > 0 {
-		r.CancelAt(now)
-		if !b.logged {
+	el := l.bucket(ip, now)
+	b := el.Value.(*ipBucket)
+	tokens := b.lim.TokensAt(now)
+	if d := l.wait(1 + float64(b.inFlight) - tokens); d > 0 {
+		if tokens < 1 && !b.logged {
 			b.logged = true
 			log.Printf("join: wrong codes from %s throttled", ip)
 		}
 		return nil, &RateLimitedError{RetryAfter: d}
 	}
-	return func() { r.CancelAt(now) }, nil
+	b.inFlight++
+	return func(wrong bool, now time.Time) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		b.inFlight--
+		if wrong {
+			b.lim.ReserveN(now, 1)
+			b.spent = now
+			// Does nothing if the bucket was evicted meanwhile.
+			l.lru.MoveToFront(el)
+		}
+	}, nil
+}
+
+// wait returns how long a bucket takes to gain tokens, 0 if it needs none.
+func (l *IPLimiter) wait(tokens float64) time.Duration {
+	if tokens <= 0 || l.limit == rate.Inf {
+		return 0
+	}
+	if l.limit <= 0 {
+		return rate.InfDuration
+	}
+	return time.Duration(tokens / float64(l.limit) * float64(time.Second))
 }
 
 // bucket returns ip's bucket, creating one if ip has none yet, moving it to
 // the front of the LRU and evicting refilled or excess buckets. Callers must
 // hold mu.
-func (l *IPLimiter) bucket(ip string, now time.Time) *ipBucket {
-	var b *ipBucket
-	if el, ok := l.byIP[ip]; ok {
-		b = el.Value.(*ipBucket)
+func (l *IPLimiter) bucket(ip string, now time.Time) *list.Element {
+	el, ok := l.byIP[ip]
+	if ok {
+		b := el.Value.(*ipBucket)
 		l.lru.MoveToFront(el)
 		if now.Sub(b.spent) >= l.refill {
 			b.logged = false
 		}
 	} else {
 		l.evict(now)
-		b = &ipBucket{ip: ip, lim: rate.NewLimiter(l.limit, l.burst)}
-		l.byIP[ip] = l.lru.PushFront(b)
+		el = l.lru.PushFront(&ipBucket{ip: ip, lim: rate.NewLimiter(l.limit, l.burst)})
+		l.byIP[ip] = el
 	}
-	b.spent = now
-	return b
+	el.Value.(*ipBucket).spent = now
+	return el
 }
 
 // evict drops buckets that have refilled, which are no different from new

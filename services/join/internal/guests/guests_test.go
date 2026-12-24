@@ -1,11 +1,14 @@
 package guests
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	mrand "math/rand/v2"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -507,6 +510,92 @@ func TestValidJoinsRefundTheIPLimiter(t *testing.T) {
 	}
 	if tokens := el.Value.(*ipBucket).lim.TokensAt(fixedNow()()); tokens != 1 {
 		t.Fatalf("bucket tokens after valid joins = %v, want 1 (full)", tokens)
+	}
+}
+
+// blockingCodes accepts every code once released.
+type blockingCodes struct{ checking, release chan struct{} }
+
+func (c blockingCodes) Check(context.Context, string) (bool, error) {
+	c.checking <- struct{}{}
+	<-c.release
+	return true, nil
+}
+
+// TestRightCodesInFlightSpendNothing holds as many right codes in flight as
+// the bucket allows and has more refused meanwhile. Once the codes turn out
+// right, the bucket is full and nothing was logged about wrong codes.
+func TestRightCodesInFlightSpendNothing(t *testing.T) {
+	const burst = 5
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	now := fixedNow()()
+	clock := func() time.Time { return now }
+	s := newService(newFakeKeycloak(clock), &fakeHistory{}, clock)
+	s.InvalidLimiter = NewIPLimiter(5, burst, 100)
+	codes := blockingCodes{make(chan struct{}), make(chan struct{})}
+	s.Codes = codes
+
+	joins := make(chan error, burst)
+	for range burst {
+		go func() {
+			_, err := s.Join(context.Background(), validCode, guestIP)
+			joins <- err
+		}()
+		<-codes.checking
+	}
+	for i := range 3 {
+		now = now.Add(10 * time.Millisecond)
+		_, err := s.Join(context.Background(), validCode, guestIP)
+		var rl *RateLimitedError
+		if !errors.As(err, &rl) || rl.RetryAfter <= 0 {
+			t.Fatalf("join %d past the burst: want RateLimitedError with a wait, got %v", i, err)
+		}
+	}
+	close(codes.release)
+	for range burst {
+		if err := <-joins; err != nil {
+			t.Errorf("right code in flight: %v", err)
+		}
+	}
+
+	bucket := s.InvalidLimiter.byIP[guestIP].Value.(*ipBucket)
+	if tokens := bucket.lim.TokensAt(now); tokens != burst {
+		t.Errorf("bucket tokens = %v, want %d (full)", tokens, burst)
+	}
+	if strings.Contains(logged.String(), "wrong codes") {
+		t.Errorf("logged %q, but no wrong code was sent", logged.String())
+	}
+}
+
+// TestSlowWrongCodesNeverExceedBurst checks a wrong code counts from the
+// moment it is admitted, however long its check takes, and stays spent.
+func TestSlowWrongCodesNeverExceedBurst(t *testing.T) {
+	now := fixedNow()()
+	l := NewIPLimiter(5, 2, 100)
+	first, err := l.Take(guestIP, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := l.Take(guestIP, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string, at time.Time) {
+		t.Helper()
+		if _, err := l.Take(guestIP, at); err == nil {
+			t.Errorf("%s: a third code was admitted", what)
+		}
+	}
+	refused("both in flight", now)
+	first(true, now)
+	refused("one settled", now)
+	second(true, now)
+	refused("both settled", now)
+	refused("before a token is back", now.Add(199*time.Millisecond))
+	if _, err := l.Take(guestIP, now.Add(200*time.Millisecond)); err != nil {
+		t.Errorf("once a token is back: %v", err)
 	}
 }
 

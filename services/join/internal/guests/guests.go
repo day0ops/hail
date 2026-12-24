@@ -110,22 +110,20 @@ type Service struct {
 // wrong-code burst, it checks the code and then the global rate, creates a
 // Keycloak guest user under the cap and signs it in.
 func (s *Service) Join(ctx context.Context, code, clientIP string) (api.GuestTokens, error) {
-	refund, err := s.InvalidLimiter.Take(clientIP, s.now())
+	settle, err := s.InvalidLimiter.Take(clientIP, s.now())
 	if err != nil {
 		return api.GuestTokens{}, err
 	}
 	// The code is checked before the global rate so wrong guesses can't
 	// spend the room's join rate and lock real guests out with 429s.
 	ok, err := s.Codes.Check(ctx, code)
+	settle(err == nil && !ok, s.now())
 	if err != nil {
-		refund()
 		return api.GuestTokens{}, err
 	}
 	if !ok {
-		// The reserved token stays spent: that's what rate-limits guessing.
 		return api.GuestTokens{}, ErrInvalidCode
 	}
-	refund()
 	if err := admit(s.Limiter, s.now()); err != nil {
 		return api.GuestTokens{}, err
 	}
