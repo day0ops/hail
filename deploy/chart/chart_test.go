@@ -1279,3 +1279,26 @@ func TestTilesIsNotRestartedWhileCold(t *testing.T) {
 	}
 	t.Fatal("no tiles Deployment rendered")
 }
+
+// TestHistoryPasswordStaysOutOfPostgresLog checks that the session that sets
+// the history password first turns off logging of statement text, which
+// Postgres otherwise does when the statement fails.
+func TestHistoryPasswordStaysOutOfPostgresLog(t *testing.T) {
+	for _, job := range ofKind[hookJob](t, render(t), "Job") {
+		if !strings.HasPrefix(job.Metadata.Name, "history-db-init-") {
+			continue
+		}
+		script := strings.Join(job.Spec.Template.Spec.Containers[0].Command, "\n")
+		before, _, found := strings.Cut(script, "ALTER ROLE history")
+		if !found {
+			t.Fatal("the Job sets no history password")
+		}
+		for _, setting := range []string{"SET log_min_error_statement = panic;", "SET log_statement = none;"} {
+			if !strings.Contains(before, setting) {
+				t.Errorf("no %q before the password is set", setting)
+			}
+		}
+		return
+	}
+	t.Fatal("no history-db-init Job rendered")
+}

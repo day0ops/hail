@@ -91,6 +91,9 @@ spec:
               done
               psql -v ON_ERROR_STOP=1 <<'SQL'
               \getenv history_password HISTORY_PASSWORD
+              -- Postgres logs the text of a failed statement, password included.
+              SET log_min_error_statement = panic;
+              SET log_statement = none;
               SELECT 'CREATE ROLE history LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'history')\gexec
               ALTER ROLE history WITH LOGIN PASSWORD :'history_password';
               SELECT 'CREATE DATABASE history OWNER history' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'history')\gexec
