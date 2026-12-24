@@ -15,7 +15,14 @@ source "$SCRIPT_DIR/platform.sh"
 # shellcheck disable=SC1091
 source "$REPO_ROOT/deploy/platform/versions.env"
 
-if [[ -z "${HAIL_VERSION:-}" ]]; then
+HAIL_VERSION="${HAIL_VERSION:-}"
+HAIL_CHART=oci://australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt/charts/hail
+if [[ "$HAIL_VERSION" == [0-9]*.*.* ]]; then
+  HAIL_VERSION="v$HAIL_VERSION"
+fi
+if [[ -n "$HAIL_VERSION" ]]; then
+  HAIL_CHART_VERSION="$(chart_version "$HAIL_VERSION")"
+else
   require_git_clone
 fi
 
@@ -37,9 +44,6 @@ RELEASE=hail
 APP_NS=rideshare
 PROFILE="${PROFILE:-oss}"
 
-HAIL_VERSION="${HAIL_VERSION:-}"
-HAIL_CHART=oci://australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt/charts/hail
-
 if [[ -z "$HAIL_VERSION" ]]; then
   require_local_images
 fi
@@ -48,7 +52,7 @@ install_mesh
 install_observability
 
 if [[ -n "$HAIL_VERSION" ]]; then
-  CHART="$(cached_chart "$HAIL_CHART" "$(chart_version "$HAIL_VERSION")")"
+  CHART="$(cached_chart "$HAIL_CHART" "$HAIL_CHART_VERSION")"
   chart_args=()
 else
   CHART="$REPO_ROOT/deploy/chart"

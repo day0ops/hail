@@ -174,3 +174,13 @@ func TestChartVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestChartVersionRejectsOtherTags covers a tag that no published chart has.
+func TestChartVersionRejectsOtherTags(t *testing.T) {
+	for _, tag := range []string{"0.1.0", "latest"} {
+		out, _, err := run(t, nil, "bash", "-c", `source hack/lib.sh && chart_version "$1"`, "bash", tag)
+		if err == nil || !strings.Contains(out, `"`+tag+`" is not a published version`) {
+			t.Errorf("chart_version %s: err %v, output %q", tag, err, out)
+		}
+	}
+}

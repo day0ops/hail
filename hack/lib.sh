@@ -165,7 +165,11 @@ require_local_images() {
 chart_version() {
   case "$1" in
     v*) echo "${1#v}" ;;
-    *) echo "0.0.0-$1" ;;
+    sha-*) echo "0.0.0-$1" ;;
+    *)
+      echo "ERROR: \"$1\" is not a published version. Use a release such as v0.1.0, or sha-<12 digits of a main commit>." >&2
+      return 1
+      ;;
   esac
 }
 

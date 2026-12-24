@@ -358,3 +358,29 @@ func TestSourceArchiveIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestPublishedVersion checks HAIL_VERSION works with and without the v, and
+// anything else stops up.sh before it touches the cluster.
+func TestPublishedVersion(t *testing.T) {
+	s := newSandbox(t)
+	s.write(t, "online", "")
+	up := func(version string) (string, string) {
+		t.Helper()
+		// Fails in the sandbox at the latest once the release is installed.
+		out, _ := s.run(t, "env", "HAIL_VERSION="+version, "hack/up.sh")
+		return out, s.log(t)
+	}
+	for _, version := range []string{"v0.1.0", "0.1.0"} {
+		if err := os.RemoveAll(filepath.Join(s.dir, "bin/cache")); err != nil {
+			t.Fatal(err)
+		}
+		if out, log := up(version); !strings.Contains(log, "/charts/hail --version 0.1.0\n") {
+			t.Errorf("HAIL_VERSION=%s did not pull chart 0.1.0:\n%s\n%s", version, log, out)
+		}
+	}
+	for _, version := range []string{"latest", "1a2b3c4d5e6f"} {
+		if out, log := up(version); !strings.Contains(out, `"`+version+`" is not a published version`) || log != "" {
+			t.Errorf("HAIL_VERSION=%s: calls %q, output:\n%s", version, log, out)
+		}
+	}
+}
