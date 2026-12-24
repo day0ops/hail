@@ -9,7 +9,7 @@ import (
 )
 
 // sandboxFakes stand in for every tool images.sh and up.sh run. The kind
-// cluster exists and holds images; the mesh install stops at istioctl.
+// cluster exists and holds images. There is no network until a test adds one.
 var sandboxFakes = map[string]string{
 	"kind": `case "$1 $2" in "get clusters") echo hail ;; esac`,
 	"podman": `echo "podman $*" >>"$FAKE_LOG"
@@ -19,11 +19,21 @@ case "$1" in
   exec) echo "kind.local/hail-trip-service" ;;
   save) : >"$3" ;;
 esac`,
-	"make":     `echo "make $*" >>"$FAKE_LOG"`,
-	"istioctl": `echo "istioctl $*" >>"$FAKE_LOG"; exit 9`,
-	"kubectl":  `echo "kubectl $*" >>"$FAKE_LOG"`,
-	"helm":     `echo "helm $*" >>"$FAKE_LOG"`,
-	"curl":     `echo "curl $*" >>"$FAKE_LOG"; exit 9`,
+	"make": `echo "make $*" >>"$FAKE_LOG"`,
+	"kubectl": `echo "kubectl $*" >>"$FAKE_LOG"
+case " $* " in *" get gatewayclass "*) printf True ;; esac`,
+	// The downloads work while the file "online" exists. "partial" cuts them
+	// short.
+	"curl": `echo "curl $*" >>"$FAKE_LOG"
+[[ -f "$SANDBOX/partial" ]] && echo par >"$3" && exit 18
+[[ -f "$SANDBOX/online" ]] || exit 6
+echo "$4" >"$3"`,
+	"helm": `echo "helm $*" >>"$FAKE_LOG"
+case "$1" in
+  pull) [[ -f "$SANDBOX/online" ]] || exit 1; echo "$2 $4" >"$(basename "$2")-$4.tgz" ;;
+  upgrade) [[ -f "$4" ]] || { echo "no chart file $4"; exit 1; } ;;
+  *) exit 1 ;;
+esac`,
 }
 
 // sandbox is a throwaway git checkout with the real hack scripts and a few
@@ -44,7 +54,7 @@ func newSandbox(t *testing.T) *sandbox {
 		s.write(t, f, string(data))
 	}
 	for f, content := range map[string]string{
-		".gitignore":                    "bin/\nfakes/\nlog\nservices/web/dist/*\n",
+		".gitignore":                    "bin/\nfakes/\nlog\nonline\npartial\nservices/web/dist/*\n",
 		"go.mod":                        "module x\n",
 		"go.sum":                        "",
 		"pkg/a/a.go":                    "package a\n",
@@ -59,6 +69,7 @@ func newSandbox(t *testing.T) *sandbox {
 		"web/src/routeTree.gen.ts":      "routes\n",
 		"web/e2e/x.spec.ts":             "spec\n",
 		"docs/a.md":                     "doc\n",
+		"deploy/platform/checksums.txt": "",
 		"services/tiles/README.md":      "doc\n",
 	} {
 		s.write(t, f, content)
@@ -74,12 +85,13 @@ func newSandbox(t *testing.T) *sandbox {
 		return strings.TrimSpace(string(out))
 	}
 	s.write(t, "bin/ko", "#!/usr/bin/env bash\n[[ $1 == version ]] && echo "+strings.TrimPrefix(pin("KO_VERSION"), "v")+"\nexit 0\n")
-	s.write(t, "bin/istioctl", "#!/usr/bin/env bash\n[[ $1 == version ]] && echo "+pin("ISTIO_VERSION")+" && exit 0\n"+sandboxFakes["istioctl"]+"\n")
+	s.write(t, "bin/istioctl", "#!/usr/bin/env bash\n[[ $1 == version ]] && echo "+pin("ISTIO_VERSION")+"\nexit 0\n")
 	s.env = append(cleanEnv(),
 		"PATH="+filepath.Join(s.dir, "fakes")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"KUBECONFIG=/dev/null",
 		"KIND_EXPERIMENTAL_PROVIDER=podman",
 		"FAKE_NODE_IMAGE="+pin("KIND_NODE_IMAGE"),
+		"SANDBOX="+s.dir,
 		"FAKE_LOG="+filepath.Join(s.dir, "log"),
 	)
 	for _, args := range [][]string{
@@ -154,7 +166,7 @@ func TestDataImagesAreRebuilt(t *testing.T) {
 func TestUpStopsOnStaleImages(t *testing.T) {
 	const message = "Images are older than the source. Run 'make images' first."
 	s := newSandbox(t)
-	// stale runs up.sh, which in the sandbox never gets past the mesh install.
+	// stale runs up.sh, which in the sandbox stops at the first download.
 	stale := func() bool {
 		t.Helper()
 		out, err := s.run(t, "hack/up.sh")
@@ -222,5 +234,102 @@ func TestUpStopsOnStaleImages(t *testing.T) {
 	}
 	if !stale() {
 		t.Error("a deleted source file went unnoticed")
+	}
+}
+
+// install runs the mesh and observability installs of up.sh.
+func (s *sandbox) install(t *testing.T) (string, error) {
+	t.Helper()
+	return s.run(t, "bash", "-c", `set -euo pipefail
+CONTEXT=kind-hail PROFILE=oss
+source hack/platform.sh
+source deploy/platform/versions.env
+install_mesh
+install_observability`)
+}
+
+func (s *sandbox) cached(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(s.dir, "bin/cache/*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := filepath.Glob(filepath.Join(s.dir, "bin/cache/.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(files, hidden...)
+}
+
+// TestSecondInstallNeedsNoInternet installs once with the network, then again
+// without it.
+func TestSecondInstallNeedsNoInternet(t *testing.T) {
+	s := newSandbox(t)
+	if out, err := s.install(t); err == nil {
+		t.Fatalf("install succeeded with no network and no cache:\n%s", out)
+	}
+	if files := s.cached(t); len(files) != 0 {
+		t.Errorf("a failed download left %v", files)
+	}
+
+	s.write(t, "online", "")
+	if out, err := s.install(t); err != nil {
+		t.Fatalf("install: %v:\n%s", err, out)
+	}
+	if err := os.Remove(filepath.Join(s.dir, "online")); err != nil {
+		t.Fatal(err)
+	}
+	s.log(t)
+	if out, err := s.install(t); err != nil {
+		t.Fatalf("install without the network: %v:\n%s", err, out)
+	}
+	for _, call := range strings.Split(s.log(t), "\n") {
+		if strings.HasPrefix(call, "curl ") || strings.HasPrefix(call, "helm pull") || strings.HasPrefix(call, "helm repo") {
+			t.Errorf("the second install downloaded: %s", call)
+		}
+	}
+}
+
+// TestCacheRejectsDamagedFiles checks that a cut-off download is not kept, a
+// damaged file is downloaded again, a new version is not taken from the old
+// one, and a file that does not match its pinned checksum is refused.
+func TestCacheRejectsDamagedFiles(t *testing.T) {
+	s := newSandbox(t)
+	fetch := func(version string) (string, error) {
+		return s.run(t, "bash", "-c", `set -euo pipefail
+source hack/platform.sh
+file="$(cached_file "crds-$1.yaml" curl -fsSL -o "crds-$1.yaml" "https://example.com/$1")"
+cat "$file"`, "bash", version)
+	}
+
+	s.write(t, "partial", "")
+	if out, err := fetch("v1"); err == nil {
+		t.Errorf("a cut-off download was used:\n%s", out)
+	}
+	if files := s.cached(t); len(files) != 0 {
+		t.Errorf("a cut-off download left %v", files)
+	}
+	if err := os.Remove(filepath.Join(s.dir, "partial")); err != nil {
+		t.Fatal(err)
+	}
+
+	s.write(t, "online", "")
+	for _, v := range []string{"v1", "v2"} {
+		if out, err := fetch(v); err != nil || !strings.HasSuffix(out, "https://example.com/"+v+"\n") {
+			t.Fatalf("%s: %v:\n%s", v, err, out)
+		}
+	}
+
+	s.write(t, "bin/cache/crds-v1.yaml", "https://exam")
+	if out, err := fetch("v1"); err != nil || !strings.HasSuffix(out, "https://example.com/v1\n") {
+		t.Errorf("damaged file: %v:\n%s", err, out)
+	}
+
+	s.write(t, "deploy/platform/checksums.txt", strings.Repeat("0", 64)+"  crds-v1.yaml\n")
+	if out, err := fetch("v1"); err == nil || !strings.Contains(out, "crds-v1.yaml does not match its checksum") {
+		t.Errorf("checksum mismatch: err %v:\n%s", err, out)
+	}
+	if out, err := fetch("v2"); err != nil {
+		t.Errorf("unlisted file: %v:\n%s", err, out)
 	}
 }

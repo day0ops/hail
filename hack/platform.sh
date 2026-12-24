@@ -14,6 +14,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
 BIN_DIR="$REPO_ROOT/bin"
+# Downloads kept so that a second `make up` needs no internet.
+CACHE_DIR="$BIN_DIR/cache"
 mkdir -p "$BIN_DIR"
 export PATH="$BIN_DIR:$PATH"
 
@@ -64,6 +66,66 @@ install_istioctl() {
   rm -rf "$tmp"
 }
 
+# sha256_of <file>
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1"
+  else
+    shasum -a 256 "$1"
+  fi | cut -d ' ' -f 1
+}
+
+# expected_sha256 <file>
+# Prints the checksum pinned for the file's name in
+# deploy/platform/checksums.txt, or else the one recorded when it was
+# downloaded.
+expected_sha256() {
+  local pinned
+  pinned="$(awk -v name="${1##*/}" '$2 == name { print $1 }' "$REPO_ROOT/deploy/platform/checksums.txt")"
+  if [[ -n "$pinned" ]]; then
+    echo "$pinned"
+  else
+    cat "$1.sha256" 2>/dev/null || true
+  fi
+}
+
+# cached_file <name> <cmd...>
+# Prints the path of <name> in bin/cache. When it is missing or damaged,
+# <cmd...> downloads it first, by creating <name> in its working directory.
+# Only a complete download that matches a pinned checksum is kept.
+cached_file() {
+  local name="$1" file="$CACHE_DIR/$1" tmp; shift
+  if [[ -f "$file" && "$(sha256_of "$file")" == "$(expected_sha256 "$file")" ]]; then
+    echo "$file"
+    return
+  fi
+  echo "Downloading $name..." >&2
+  rm -f "$file" "$file.sha256"
+  mkdir -p "$CACHE_DIR"
+  tmp="$(mktemp -d "$CACHE_DIR/.download.XXXXXX")" || return 1
+  if ! (cd "$tmp" && "$@" >&2 && [[ -f "$name" ]]); then
+    rm -rf "$tmp"
+    echo "ERROR: could not download $name." >&2
+    return 1
+  fi
+  sha256_of "$tmp/$name" > "$file.sha256"
+  if [[ "$(cat "$file.sha256")" != "$(expected_sha256 "$file")" ]]; then
+    rm -rf "$tmp" "$file.sha256"
+    echo "ERROR: $name does not match its checksum in deploy/platform/checksums.txt." >&2
+    return 1
+  fi
+  mv "$tmp/$name" "$file" || return 1
+  rm -rf "$tmp"
+  echo "$file"
+}
+
+# cached_chart <chart ref> <version> [helm pull flags...]
+# Prints the path of the packaged chart in bin/cache.
+cached_chart() {
+  local ref="$1" version="$2"; shift 2
+  cached_file "${ref##*/}-$version.tgz" helm pull "$ref" --version "$version" "$@"
+}
+
 # apply_gateway_api_crds <file>
 # Server-side apply (the CRDs are too large for client-side apply's
 # last-applied-configuration annotation, which has a 262144-byte limit).
@@ -72,14 +134,14 @@ apply_gateway_api_crds() {
 }
 
 install_gateway_api_crds() {
-  local tmp url
+  local asset=experimental-install.yaml crds
   # The experimental channel is a strict superset of the standard channel:
   # every standard CRD (HTTPRoute, Gateway, GatewayClass, ...) plus
   # experimental-only ones (TCPRoute, ...). Applying it installs both
   # channels' CRDs in one manifest.
-  url="https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/experimental-install.yaml"
-  tmp="$(mktemp -d)"
-  curl -sSL "$url" -o "$tmp/experimental.yaml"
+  crds="gateway-api-${GATEWAY_API_VERSION}-${asset}"
+  crds="$(cached_file "$crds" curl -fsSL -o "$crds" \
+    "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/${asset}")"
 
   echo "Installing Gateway API ${GATEWAY_API_VERSION} CRDs (experimental channel, a superset of standard)..."
   # The manifest ships a safe-upgrades ValidatingAdmissionPolicy that denies
@@ -89,14 +151,12 @@ install_gateway_api_crds() {
   # the guard and retry (wait_for, not a fixed sleep) until the apiserver's
   # admission cache notices the deletion; the retried apply's own manifest
   # recreates the guard policy once every CRD is already experimental.
-  if ! apply_gateway_api_crds "$tmp/experimental.yaml"; then
+  if ! apply_gateway_api_crds "$crds"; then
     echo "Guarded by safe-upgrades ValidatingAdmissionPolicy; dropping it and retrying..."
     kubectl --context "$CONTEXT" delete validatingadmissionpolicybinding safe-upgrades.gateway.networking.k8s.io --ignore-not-found
     kubectl --context "$CONTEXT" delete validatingadmissionpolicy safe-upgrades.gateway.networking.k8s.io --ignore-not-found
-    wait_for 30 apply_gateway_api_crds "$tmp/experimental.yaml"
+    wait_for 30 apply_gateway_api_crds "$crds"
   fi
-
-  rm -rf "$tmp"
 }
 
 install_istio_ambient() {
@@ -123,9 +183,10 @@ gatewayclass_accepted() {
 }
 
 install_kgateway() {
+  local repo=oci://cr.kgateway.dev/kgateway-dev/charts chart
   echo "Installing kgateway ${KGATEWAY_VERSION} CRDs..."
-  helm upgrade --install kgateway-crds oci://cr.kgateway.dev/kgateway-dev/charts/kgateway-crds \
-    --version "$KGATEWAY_VERSION" \
+  chart="$(cached_chart "$repo/kgateway-crds" "$KGATEWAY_VERSION")"
+  helm upgrade --install kgateway-crds "$chart" \
     --namespace kgateway-system --create-namespace \
     --kube-context "$CONTEXT"
 
@@ -136,8 +197,8 @@ install_kgateway() {
   # addresses pod IPs (EDS), which ztunnel never sends through a waypoint
   # scoped to Service traffic (ambient's waypoint default).
   echo "Installing kgateway ${KGATEWAY_VERSION} with Istio ambient integration enabled..."
-  helm upgrade --install kgateway oci://cr.kgateway.dev/kgateway-dev/charts/kgateway \
-    --version "$KGATEWAY_VERSION" \
+  chart="$(cached_chart "$repo/kgateway" "$KGATEWAY_VERSION")"
+  helm upgrade --install kgateway "$chart" \
     --namespace kgateway-system \
     --kube-context "$CONTEXT" \
     --set controller.extraEnv.KGW_ENABLE_ISTIO_INTEGRATION=true \
@@ -160,9 +221,10 @@ install_kgateway_enterprise() {
     return
   fi
 
+  local repo=oci://us-docker.pkg.dev/solo-public/enterprise-kgateway/charts chart
   echo "Installing Solo Enterprise for kgateway ${ENTERPRISE_KGATEWAY_VERSION} CRDs..."
-  helm upgrade --install kgateway-crds oci://us-docker.pkg.dev/solo-public/enterprise-kgateway/charts/enterprise-kgateway-crds \
-    --version "$ENTERPRISE_KGATEWAY_VERSION" \
+  chart="$(cached_chart "$repo/enterprise-kgateway-crds" "$ENTERPRISE_KGATEWAY_VERSION")"
+  helm upgrade --install kgateway-crds "$chart" \
     --namespace kgateway-system --create-namespace \
     --kube-context "$CONTEXT"
 
@@ -181,8 +243,8 @@ install_kgateway_enterprise() {
   rm -rf "$tmp"
 
   echo "Installing Solo Enterprise for kgateway ${ENTERPRISE_KGATEWAY_VERSION} with Istio ambient integration enabled..."
-  helm upgrade --install kgateway oci://us-docker.pkg.dev/solo-public/enterprise-kgateway/charts/enterprise-kgateway \
-    --version "$ENTERPRISE_KGATEWAY_VERSION" \
+  chart="$(cached_chart "$repo/enterprise-kgateway" "$ENTERPRISE_KGATEWAY_VERSION")"
+  helm upgrade --install kgateway "$chart" \
     --namespace kgateway-system \
     --kube-context "$CONTEXT" \
     --set licensing.secretName=enterprise-kgateway-license \
@@ -213,6 +275,7 @@ install_mesh() {
 # real the jaeger.observability.svc.cluster.local:4317 address install_mesh's
 # otel-tracing extensionProvider already points at.
 install_observability() {
+  local chart
   echo "Deploying the observability namespace (ambient, no waypoint) and Jaeger ${JAEGER_VERSION}..."
   # Jaeger's all-in-one bundles collector, query and in-memory storage in one
   # process; JAEGER_LISTEN_HOST moves its bind address from localhost to
@@ -307,14 +370,13 @@ EOF
   kubectl --context "$CONTEXT" -n observability wait deploy/jaeger --for=condition=Available --timeout=120s
 
   echo "Installing Prometheus ${PROMETHEUS_CHART_VERSION}..."
-  helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null
-  helm repo update prometheus-community >/dev/null
+  chart="$(cached_chart prometheus "$PROMETHEUS_CHART_VERSION" \
+    --repo https://prometheus-community.github.io/helm-charts)"
   # Only the Prometheus server itself is needed (Kiali's service graph and
   # the 5s scrape interval); the chart's alertmanager/kube-state-metrics/
   # node-exporter/pushgateway extras are disabled to stay within the laptop
   # resource guideline.
-  helm upgrade --install prometheus prometheus-community/prometheus \
-    --version "$PROMETHEUS_CHART_VERSION" \
+  helm upgrade --install prometheus "$chart" \
     --namespace observability \
     --kube-context "$CONTEXT" \
     --set alertmanager.enabled=false \
@@ -326,8 +388,7 @@ EOF
   kubectl --context "$CONTEXT" -n observability wait deploy/prometheus-server --for=condition=Available --timeout=180s
 
   echo "Installing Kiali ${KIALI_CHART_VERSION}..."
-  helm repo add kiali https://kiali.org/helm-charts >/dev/null
-  helm repo update kiali >/dev/null
+  chart="$(cached_chart kiali-server "$KIALI_CHART_VERSION" --repo https://kiali.org/helm-charts)"
   # anonymous auth: no login flow exists yet (a later phase), and this is a
   # disposable local kind cluster, not anything public. Kiali's own default
   # for external_services.prometheus.url assumes Prometheus lives in the
@@ -335,8 +396,7 @@ EOF
   # pointed explicitly at this Prometheus's in-cluster Service. Istio's
   # control plane needs no override: Kiali's own default already assumes
   # istio-system, which is where it actually is.
-  helm upgrade --install kiali kiali/kiali-server \
-    --version "$KIALI_CHART_VERSION" \
+  helm upgrade --install kiali "$chart" \
     --namespace observability \
     --kube-context "$CONTEXT" \
     --set auth.strategy=anonymous \

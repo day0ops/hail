@@ -1,0 +1,8 @@
+# SHA-256 of the files `make up` downloads and keeps in bin/cache, as
+# published by each project (release asset, chart index or OCI layer digest).
+# A file not listed here, such as another version, is kept unchecked.
+e6d2d3407717f54b579b22ad4d164b6863895b3524f21250b0da0c1ff9a05d53  gateway-api-v1.7.0-experimental-install.yaml
+f013c8bd103d74e7dfa7cf9461cae2dbf106e40572610c7c7f0320e5ddd14f3e  kgateway-crds-v2.5.2.tgz
+7d12cb3e35884982f17cfc568486a0bbb54ba475482808e7d770d779ae833541  kgateway-v2.5.2.tgz
+63b0eb0c87046faace1e32b00da71317d7e2f4849a5eb0cde0c73c2f2e6b2db7  prometheus-31.2.0.tgz
+ff758cc4436ab8adad7c80fc93ffdc14567dad4be3a046e8a4470472b921c075  kiali-server-2.36.0.tgz
