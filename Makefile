@@ -113,14 +113,14 @@ e2e:
 # run alongside it: both book rides as the same demo riders, and one rider can
 # hold only one active ride. Chromium is installed on first
 # use; screenshots land in web/e2e/screenshots/. HAIL_FIXTURE_PASSWORD
-# defaults to the release's keycloak.testPasswords.fixture.
+# defaults to FIXTURE_PASSWORD in the Secret keycloak-credentials.
 PUBLIC_URL ?= http://localhost:8080
 
 e2e-ui: web-deps
 	cd web && npx playwright install chromium
 	if [ -z "$$HAIL_FIXTURE_PASSWORD" ]; then \
-		HAIL_FIXTURE_PASSWORD="$$(helm get values hail --kube-context "kind-$${CLUSTER_NAME:-hail}" -n "$${APP_NS:-rideshare}" --all -o json \
-			| sed -n 's/.*"fixture":"\([^"]*\)".*/\1/p')"; \
+		HAIL_FIXTURE_PASSWORD="$$(kubectl --context "kind-$${CLUSTER_NAME:-hail}" -n rideshare-infra get secret keycloak-credentials \
+			-o jsonpath='{.data.FIXTURE_PASSWORD}' | base64 -d)"; \
 		export HAIL_FIXTURE_PASSWORD; \
 	fi; \
 	cd web && PUBLIC_URL="$(PUBLIC_URL)" npx playwright test -c e2e/playwright.config.ts

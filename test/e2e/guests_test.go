@@ -267,7 +267,7 @@ func TestGuestHeaderCannotBeSpoofed(t *testing.T) {
 // guest claim is rejected, so a forged x-rider-guest can never reach a
 // backend (claimsToHeaders skips absent claims).
 func TestGuestlessTokenRejected(t *testing.T) {
-	r := login(t, "test-no-guest", fixturePassword)
+	r := login(t, "test-no-guest", fixturePassword(t))
 	claims := decodeClaims(t, r.token)
 	if claims.Guest != "" || claims.Tier != "standard" {
 		t.Fatalf("test-no-guest token has guest %q tier %q, want no guest and standard", claims.Guest, claims.Tier)

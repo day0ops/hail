@@ -61,10 +61,10 @@ export const MARGIN_S = 30;
 /** Longest wait from booking to a matched driver. */
 export const MATCH_S = 30;
 
-/** The fixture users' password; `make e2e-ui` reads it from the Helm release. */
+/** The fixture users' password; `make e2e-ui` reads it from the Secret keycloak-credentials. */
 export function fixturePassword(): string {
   const pw = process.env.HAIL_FIXTURE_PASSWORD;
-  if (!pw) throw new Error("HAIL_FIXTURE_PASSWORD is not set; run the suite with `make e2e-ui`, which reads it from the hail release");
+  if (!pw) throw new Error("HAIL_FIXTURE_PASSWORD is not set; run the suite with `make e2e-ui`, which reads it from the cluster");
   return pw;
 }
 

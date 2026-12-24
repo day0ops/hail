@@ -86,6 +86,7 @@ SEED_TIME_ZONE="${SEED_TIME_ZONE:-$(host_time_zone)}"
 helm upgrade --install "$RELEASE" "$REPO_ROOT/deploy/chart" \
   --kube-context "$CONTEXT" \
   --namespace "$APP_NS" \
+  --values "$REPO_ROOT/deploy/platform/local-values.yaml" \
   --set image.registry=kind.local \
   --set "image.tag=$IMAGE_TAG" \
   --set osrm.image.repository=kind.local/hail-osrm \
@@ -105,10 +106,10 @@ for gw in ingress waypoint; do
   kubectl --context "$CONTEXT" -n "$APP_NS" wait "deploy/$gw" --for=condition=Available --timeout=180s
 done
 
-fixture_pw="$(helm get values "$RELEASE" --kube-context "$CONTEXT" --namespace "$APP_NS" --all --output json \
-  | sed -n 's/.*"fixture":"\([^"]*\)".*/\1/p')"
+fixture_pw="$(kubectl --context "$CONTEXT" -n rideshare-infra get secret keycloak-credentials \
+  -o jsonpath='{.data.FIXTURE_PASSWORD}' | base64 -d)"
 if [[ -z "$fixture_pw" ]]; then
-  echo "ERROR: keycloak.testPasswords.fixture is not set in release '$RELEASE'." >&2
+  echo "ERROR: Secret rideshare-infra/keycloak-credentials has no FIXTURE_PASSWORD." >&2
   exit 1
 fi
 check_realm_claim http://localhost:8080/auth demo-rider-1 "$fixture_pw" guest

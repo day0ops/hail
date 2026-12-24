@@ -16,16 +16,35 @@ import (
 
 const (
 	keycloakRealm = "hail"
-	// simRiderPassword and fixturePassword must match
-	// deploy/chart/values.yaml's keycloak.testPasswords.{simRider,fixture}:
-	// Helm values, not readable from Go, so these are deliberate duplicates,
-	// not a bug.
-	simRiderPassword = "hail-sim-rider-test-pw"
-	fixturePassword  = "hail-fixture-test-pw"
 	// expectedIssuer is keycloak.publicURL + keycloak.relativePath (the
 	// chart's KC_HOSTNAME) + the realm path.
 	expectedIssuer = "http://localhost:8080/auth/realms/hail"
 )
+
+// keycloakCredential returns one key of the keycloak-credentials Secret. It
+// never logs the value.
+func keycloakCredential(t *testing.T, key string) string {
+	t.Helper()
+	enc := kubectlStdout(t, nil, "-n", "rideshare-infra", "get", "secret", "keycloak-credentials",
+		"-o", "jsonpath={.data."+key+"}")
+	value, err := base64.StdEncoding.DecodeString(enc)
+	if err != nil || len(value) == 0 {
+		t.Fatalf("Secret keycloak-credentials has no usable %s", key)
+	}
+	return string(value)
+}
+
+// simRiderPassword is the password of every sim-rider-NN user.
+func simRiderPassword(t *testing.T) string {
+	t.Helper()
+	return keycloakCredential(t, "SIM_RIDER_PASSWORD")
+}
+
+// fixturePassword is the password of every other built-in user.
+func fixturePassword(t *testing.T) string {
+	t.Helper()
+	return keycloakCredential(t, "FIXTURE_PASSWORD")
+}
 
 // keycloakToken runs a direct grant for username against the public
 // hail-e2e client, through baseURL (the gateway, or a Keycloak
@@ -95,7 +114,7 @@ func decodeClaims(t *testing.T, token string) tokenClaims {
 	t.Helper()
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		t.Fatalf("token has %d dot-separated parts, want 3: %s", len(parts), token)
+		t.Fatalf("token has %d dot-separated parts, want 3", len(parts))
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
@@ -155,7 +174,7 @@ func TestKeycloakRealmImport(t *testing.T) {
 	const rider = "sim-rider-01"
 
 	port := portForward(t, "rideshare-infra", "keycloak", 8080)
-	token := keycloakToken(t, kcURL(port), rider, simRiderPassword)
+	token := keycloakToken(t, kcURL(port), rider, simRiderPassword(t))
 	if iss := decodeClaims(t, token).Issuer; iss != expectedIssuer {
 		t.Fatalf("token issuer = %q, want %q", iss, expectedIssuer)
 	}
@@ -192,7 +211,7 @@ func TestKeycloakRealmImport(t *testing.T) {
 	// The original port-forward tunnels to the deleted pod's IP and is now
 	// dead; open a fresh one, which resolves the Service to the new pod.
 	port2 := portForward(t, "rideshare-infra", "keycloak", 8080)
-	token2 := keycloakToken(t, kcURL(port2), rider, simRiderPassword)
+	token2 := keycloakToken(t, kcURL(port2), rider, simRiderPassword(t))
 	if iss := decodeClaims(t, token2).Issuer; iss != expectedIssuer {
 		t.Fatalf("token issuer after restart = %q, want %q", iss, expectedIssuer)
 	}
@@ -213,7 +232,7 @@ func TestKeycloakRealmFlatClaims(t *testing.T) {
 
 	// sim-rider-03 is beta per rider-simulator's betaEvery=3 rule
 	// (services/rider-simulator/internal/riders/riders.go).
-	betaToken := keycloakToken(t, kcURL(port), "sim-rider-03", simRiderPassword)
+	betaToken := keycloakToken(t, kcURL(port), "sim-rider-03", simRiderPassword(t))
 	if tier := decodeClaims(t, betaToken).Tier; tier != "beta" {
 		t.Fatalf("sim-rider-03 token tier claim = %q, want %q", tier, "beta")
 	}
@@ -222,7 +241,7 @@ func TestKeycloakRealmFlatClaims(t *testing.T) {
 		t.Fatalf("sim-rider-03 token aud claim = %v, want it to contain %q", aud, "hail-api")
 	}
 
-	opsToken := keycloakToken(t, kcURL(port), "ops", fixturePassword)
+	opsToken := keycloakToken(t, kcURL(port), "ops", fixturePassword(t))
 	if roles := decodeClaims(t, opsToken).Roles; !slices.Contains(roles, "ops") {
 		t.Fatalf("ops token roles claim = %v, want it to contain %q", roles, "ops")
 	}

@@ -54,7 +54,7 @@ func skipUnderLockdown(t *testing.T) {
 // opsRider signs in the ops fixture user, the only one with the ops role.
 func opsRider(t *testing.T) rider {
 	t.Helper()
-	return login(t, "ops", fixturePassword)
+	return login(t, "ops", fixturePassword(t))
 }
 
 // opsSend sends method path to ops-api through the gateway as ops and

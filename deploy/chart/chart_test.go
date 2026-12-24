@@ -3,12 +3,22 @@
 package chart_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -80,11 +90,17 @@ func render(t *testing.T, args ...string) []byte {
 // stderr.
 func helmTemplate(t *testing.T, args ...string) ([]byte, error) {
 	t.Helper()
+	return helmTemplateChart(t, ".", args...)
+}
+
+// helmTemplateChart is helmTemplate for the chart in dir.
+func helmTemplateChart(t *testing.T, dir string, args ...string) ([]byte, error) {
+	t.Helper()
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Fatal("helm is required on PATH to render the chart")
 	}
 	var out, stderr bytes.Buffer
-	cmd := exec.Command("helm", append([]string{"template", "hail", ".", "--namespace", "rideshare"}, args...)...)
+	cmd := exec.Command("helm", append([]string{"template", "hail", dir, "--namespace", "rideshare"}, args...)...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("helm template: %w: %s", err, stderr.String())
@@ -564,6 +580,306 @@ func TestKeycloakAdminHidden(t *testing.T) {
 			if !slices.Equal(got, c.want) {
 				t.Errorf("Keycloak paths %v, want %v", got, c.want)
 			}
+		})
+	}
+}
+
+// localValues are the laptop's values; they fix the passwords, and only
+// hack/up.sh passes them.
+const localValues = "../platform/local-values.yaml"
+
+// installedKeys are the keycloak-credentials keys that must match the realm
+// Keycloak imported.
+var installedKeys = []string{"SIM_RIDER_PASSWORD", "FIXTURE_PASSWORD", "REALM_SIGNING_KEY", "REALM_SIGNING_CERT"}
+
+type secret struct {
+	Metadata struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Data map[string][]byte `json:"data"`
+}
+
+// secretData returns the data of the Secret name in namespace.
+func secretData(t *testing.T, manifests []byte, namespace, name string) map[string][]byte {
+	t.Helper()
+	for _, s := range ofKind[secret](t, manifests, "Secret") {
+		if s.Metadata.Namespace == namespace && s.Metadata.Name == name {
+			return s.Data
+		}
+	}
+	t.Fatalf("no Secret %s/%s rendered", namespace, name)
+	return nil
+}
+
+func keycloakSecret(t *testing.T, manifests []byte) map[string][]byte {
+	t.Helper()
+	return secretData(t, manifests, "rideshare-infra", "keycloak-credentials")
+}
+
+// localPasswords returns the passwords in localValues.
+func localPasswords(t *testing.T) (simRider, fixture string) {
+	t.Helper()
+	data, err := os.ReadFile(localValues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Keycloak struct {
+			TestPasswords struct {
+				SimRider string `json:"simRider"`
+				Fixture  string `json:"fixture"`
+			} `json:"testPasswords"`
+		} `json:"keycloak"`
+	}
+	if err := yaml.UnmarshalStrict(data, &v); err != nil {
+		t.Fatalf("decode %s: %v", localValues, err)
+	}
+	simRider, fixture = v.Keycloak.TestPasswords.SimRider, v.Keycloak.TestPasswords.Fixture
+	if simRider == "" || fixture == "" {
+		t.Fatalf("%s does not set both keycloak.testPasswords", localValues)
+	}
+	return simRider, fixture
+}
+
+type configMap struct {
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Data map[string]string `json:"data"`
+}
+
+// realmJSON returns the realm import from its ConfigMap.
+func realmJSON(t *testing.T, manifests []byte) string {
+	t.Helper()
+	for _, c := range ofKind[configMap](t, manifests, "ConfigMap") {
+		if c.Metadata.Name == "keycloak-realm" {
+			return c.Data["hail-realm.json"]
+		}
+	}
+	t.Fatal("no keycloak-realm ConfigMap rendered")
+	return ""
+}
+
+// TestRealmConfigMapHasNoSecrets checks the realm ConfigMap holds only
+// placeholders, and that the init container fills in every one of them.
+func TestRealmConfigMapHasNoSecrets(t *testing.T) {
+	for name, args := range map[string][]string{"generated": nil, "fixed": {"--values", localValues}} {
+		t.Run(name, func(t *testing.T) {
+			manifests := render(t, args...)
+			realm := realmJSON(t, manifests)
+			if strings.Contains(realm, "PRIVATE KEY") {
+				t.Error("the realm ConfigMap holds a private key")
+			}
+			for key, value := range keycloakSecret(t, manifests) {
+				if strings.Contains(realm, string(value)) {
+					t.Errorf("the realm ConfigMap holds %s", key)
+				}
+			}
+			want := []string{"FIXTURE_PASSWORD", "HAIL_ADMIN_CLIENT_SECRET", "HAIL_JOIN_CLIENT_SECRET", "REALM_SIGNING_CERT", "REALM_SIGNING_KEY", "SIM_RIDER_PASSWORD"}
+			placeholders := map[string]bool{}
+			for _, m := range regexp.MustCompile(`"REPLACED-BY-RENDER-REALM:(\w+)"`).FindAllStringSubmatch(realm, -1) {
+				placeholders[m[1]] = true
+				if !bytes.Contains(manifests, []byte("strenv("+m[1]+")")) {
+					t.Errorf("render-realm does not fill in %s", m[1])
+				}
+			}
+			if got := slices.Sorted(maps.Keys(placeholders)); !slices.Equal(got, want) {
+				t.Errorf("realm placeholders %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestPasswordsGeneratedByDefault checks a default install has random
+// passwords and a working key pair, and that Keycloak and rider-simulator
+// agree on the simulated riders' password.
+func TestPasswordsGeneratedByDefault(t *testing.T) {
+	manifests := render(t)
+	creds := keycloakSecret(t, manifests)
+	sim, fixture := creds["SIM_RIDER_PASSWORD"], creds["FIXTURE_PASSWORD"]
+	if len(sim) != 32 || len(fixture) != 32 {
+		t.Errorf("password lengths %d and %d, want 32", len(sim), len(fixture))
+	}
+	if bytes.Equal(sim, fixture) {
+		t.Error("both passwords are the same")
+	}
+	if _, err := tls.X509KeyPair(creds["REALM_SIGNING_CERT"], creds["REALM_SIGNING_KEY"]); err != nil {
+		t.Error("the signing key and certificate are not a pair")
+	}
+	again := keycloakSecret(t, render(t))
+	for _, key := range installedKeys {
+		if bytes.Equal(creds[key], again[key]) {
+			t.Errorf("%s is the same in two installs", key)
+		}
+	}
+	checkSimulatorPassword(t, manifests)
+}
+
+// checkSimulatorPassword checks rider-simulator reads its password from a
+// Secret that matches Keycloak's.
+func checkSimulatorPassword(t *testing.T, manifests []byte) {
+	t.Helper()
+	sim := secretData(t, manifests, "rideshare", "rider-simulator-credentials")["KEYCLOAK_SIM_PASSWORD"]
+	if len(sim) == 0 || !bytes.Equal(sim, keycloakSecret(t, manifests)["SIM_RIDER_PASSWORD"]) {
+		t.Error("rider-simulator's password differs from Keycloak's")
+	}
+}
+
+// TestLocalValuesFixPasswords checks the laptop keeps its known passwords.
+func TestLocalValuesFixPasswords(t *testing.T) {
+	sim, fixture := localPasswords(t)
+	manifests := render(t, "--values", localValues)
+	creds := keycloakSecret(t, manifests)
+	if string(creds["SIM_RIDER_PASSWORD"]) != sim || string(creds["FIXTURE_PASSWORD"]) != fixture {
+		t.Errorf("the Secret does not hold the passwords in %s", localValues)
+	}
+	checkSimulatorPassword(t, manifests)
+}
+
+// TestPackageHasNoCredentials checks the published chart carries no private
+// key and none of the laptop's passwords.
+func TestPackageHasNoCredentials(t *testing.T) {
+	sim, fixture := localPasswords(t)
+	dir := t.TempDir()
+	if out, err := exec.Command("helm", "package", ".", "--destination", dir).CombinedOutput(); err != nil {
+		t.Fatalf("helm package: %v: %s", err, out)
+	}
+	archives, err := filepath.Glob(filepath.Join(dir, "*.tgz"))
+	if err != nil || len(archives) != 1 {
+		t.Fatalf("packaged charts: %v, %v", archives, err)
+	}
+	f, err := os.Open(archives[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for files, tr := 0, tar.NewReader(gz); ; files++ {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			if files == 0 {
+				t.Fatal("the package is empty")
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, value := range map[string]string{"a private key": "PRIVATE KEY", "the simRider password": sim, "the fixture password": fixture} {
+			if bytes.Contains(data, []byte(value)) {
+				t.Errorf("%s holds %s", header.Name, what)
+			}
+		}
+	}
+}
+
+// renderUpgrade renders the realm template as an upgrade of an install whose
+// keycloak-credentials Secret holds installed. A stub API server answers the
+// template's lookup, which helm template alone leaves empty.
+func renderUpgrade(t *testing.T, installed map[string][]byte, args ...string) ([]byte, error) {
+	t.Helper()
+	reply := func(body any) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(body)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/version", reply(map[string]string{"major": "1", "minor": "34", "gitVersion": "v1.34.0"}))
+	mux.HandleFunc("/api", reply(map[string]any{"kind": "APIVersions", "versions": []string{"v1"}}))
+	mux.HandleFunc("/apis", reply(map[string]any{"kind": "APIGroupList", "apiVersion": "v1", "groups": []any{}}))
+	mux.HandleFunc("/api/v1", reply(map[string]any{"kind": "APIResourceList", "groupVersion": "v1", "resources": []map[string]any{
+		{"name": "secrets", "kind": "Secret", "namespaced": true, "verbs": []string{"get"}},
+		{"name": "configmaps", "kind": "ConfigMap", "namespaced": true, "verbs": []string{"get"}},
+	}}))
+	mux.HandleFunc("/api/v1/namespaces/rideshare-infra/secrets/keycloak-credentials", reply(map[string]any{
+		"kind": "Secret", "apiVersion": "v1", "data": installed,
+		"metadata": map[string]any{"name": "keycloak-credentials", "namespace": "rideshare-infra"},
+	}))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	// Only the realm template, so the stub needs to know only its two kinds.
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "templates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"values.yaml", "templates/_helpers.tpl", "templates/keycloak-realm.yaml"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte("apiVersion: v2\nname: hail\nversion: 0.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kubeconfig := filepath.Join(dir, "kubeconfig")
+	config := fmt.Sprintf(`{"apiVersion": "v1", "kind": "Config", "current-context": "stub",
+"clusters": [{"name": "stub", "cluster": {"server": %q}}],
+"contexts": [{"name": "stub", "context": {"cluster": "stub", "user": ""}}]}`, server.URL)
+	if err := os.WriteFile(kubeconfig, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return helmTemplateChart(t, dir, append([]string{"--kubeconfig", kubeconfig, "--dry-run=server", "--is-upgrade", "--disable-openapi-validation"}, args...)...)
+}
+
+// TestUpgradeKeepsCredentials checks an upgrade keeps every credential
+// Keycloak imported, in both namespaces.
+func TestUpgradeKeepsCredentials(t *testing.T) {
+	for name, args := range map[string][]string{"generated": nil, "fixed": {"--values", localValues}} {
+		t.Run(name, func(t *testing.T) {
+			installed := keycloakSecret(t, render(t, args...))
+			upgraded, err := renderUpgrade(t, installed, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := keycloakSecret(t, upgraded)
+			for key, value := range installed {
+				if !bytes.Equal(got[key], value) {
+					t.Errorf("the upgrade changed %s", key)
+				}
+			}
+			checkSimulatorPassword(t, upgraded)
+		})
+	}
+}
+
+// TestUpgradeRefusesStaleRealm checks an upgrade that cannot match the
+// imported realm fails with the way out, instead of breaking sign-in.
+func TestUpgradeRefusesStaleRealm(t *testing.T) {
+	installed := keycloakSecret(t, render(t))
+	fails := func(t *testing.T, want string, installed map[string][]byte, args ...string) {
+		t.Helper()
+		_, err := renderUpgrade(t, installed, args...)
+		if err == nil {
+			t.Fatal("the upgrade rendered, want a failure")
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v, want it to contain %q", err, want)
+		}
+	}
+	for _, key := range installedKeys {
+		t.Run("no "+key, func(t *testing.T) {
+			old := maps.Clone(installed)
+			delete(old, key)
+			fails(t, "make down && make up", old)
+		})
+	}
+	for _, name := range []string{"simRider", "fixture"} {
+		t.Run("changed "+name, func(t *testing.T) {
+			value := "keycloak.testPasswords." + name
+			fails(t, value+" differs from the installed password", installed, "--set", value+"=another")
 		})
 	}
 }

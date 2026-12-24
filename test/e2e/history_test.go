@@ -183,7 +183,7 @@ func TestCancelledAndNoDriverInHistory(t *testing.T) {
 func TestSeededHistoryVisible(t *testing.T) {
 	for _, username := range []string{"demo-rider-1", "demo-rider-2", "ops"} {
 		t.Run(username, func(t *testing.T) {
-			r := login(t, username, fixturePassword)
+			r := login(t, username, fixturePassword(t))
 			seeded := 0
 			for _, h := range allHistory(t, r) {
 				if strings.HasPrefix(h.TripID, "seed-"+username+"-") {

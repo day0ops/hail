@@ -16,12 +16,36 @@ spammer, group-0003 = ops, group-0004 = e2e test fixtures, e.g. sim-rider-03 is
 {{- $adminSecretB64 := include "hail.generatedSecretValue" (dict "ns" $ns "name" "keycloak-credentials" "key" "HAIL_ADMIN_CLIENT_SECRET") }}
 {{- $adminPasswordB64 := include "hail.generatedSecretValue" (dict "ns" $ns "name" "keycloak-credentials" "key" "KEYCLOAK_ADMIN_PASSWORD") }}
 
-{{/* Public demo-only keypair committed to the repo: never use it for real. */}}
-{{- $signingKey := .Files.Get "files/keycloak-demo-signing-key.pem" | trim }}
-{{- $signingCert := .Files.Get "files/keycloak-demo-signing-cert.pem" | trim }}
-
-{{- $simPw := .Values.keycloak.testPasswords.simRider }}
-{{- $fixturePw := .Values.keycloak.testPasswords.fixture }}
+{{/* Keycloak reads the passwords and the signing key only when it first
+imports the realm. An upgrade therefore keeps the installed ones, and fails
+when it cannot: a new value here would never reach the realm. */}}
+{{- $installed := (lookup "v1" "Secret" $ns "keycloak-credentials").data }}
+{{- $imported := dict }}
+{{- if $installed }}
+{{- range $key := list "SIM_RIDER_PASSWORD" "FIXTURE_PASSWORD" "REALM_SIGNING_KEY" "REALM_SIGNING_CERT" }}
+{{- if not (index $installed $key) }}
+{{- fail (printf "Secret %s/keycloak-credentials has no %s: this release predates generated credentials, and its realm still uses a published signing key and passwords. Uninstall it and install again (on a laptop: make down && make up)" $ns $key) }}
+{{- end }}
+{{- $_ := set $imported $key (index $installed $key) }}
+{{- end }}
+{{- else }}
+{{- $cert := genSelfSignedCert "hail" nil nil 3650 }}
+{{- $imported = dict
+  "SIM_RIDER_PASSWORD" (randAlphaNum 32 | b64enc)
+  "FIXTURE_PASSWORD" (randAlphaNum 32 | b64enc)
+  "REALM_SIGNING_KEY" ($cert.Key | b64enc)
+  "REALM_SIGNING_CERT" ($cert.Cert | b64enc)
+}}
+{{- end }}
+{{- range $name, $key := dict "simRider" "SIM_RIDER_PASSWORD" "fixture" "FIXTURE_PASSWORD" }}
+{{- with index $.Values.keycloak.testPasswords $name }}
+{{- $value := . | toString | b64enc }}
+{{- if and $installed (ne $value (index $imported $key)) }}
+{{- fail (printf "keycloak.testPasswords.%s differs from the installed password, which Keycloak keeps from its first import. Unset it to keep that password, or uninstall and install again" $name) }}
+{{- end }}
+{{- $_ := set $imported $key $value }}
+{{- end }}
+{{- end }}
 
 {{/* Flat roles/tier/guest claims: Keycloak's default role claim is nested
 (realm_access.roles), so every client gets its own copy of these mappers
@@ -87,15 +111,11 @@ it. hail-sim is rider-simulator's; the e2e suites use hail-e2e. */}}
 }}
 {{- $riderClaimMappers := append $flatClaimMappers $audienceMapper }}
 
-{{/* hail-join/hail-admin's "secret" fields below are never-real
-placeholders: Keycloak's own realm import does NOT do any property/env-var
-substitution on client-secret fields (verified directly against the real
-26.8.2 image -- both "$(env:VAR)" and "${env.VAR}" import as the literal
-text, unchanged). The Keycloak Deployment's render-realm initContainer
-overwrites these two fields with the real generated secrets (read from the
-keycloak-credentials Secret) via yq, into a pod-local emptyDir, before
-Keycloak ever reads the file -- the real values never appear in this
-ConfigMap. */}}
+{{/* Every REPLACED-BY-RENDER-REALM:<key> value below stands for that key of
+the keycloak-credentials Secret. Keycloak's realm import does not substitute
+variables in these fields (verified against the 26.8.2 image), so the
+Keycloak Deployment's render-realm initContainer fills them in before
+Keycloak reads the file. The real values never appear in this ConfigMap. */}}
 {{- $clients := list
   (dict
     "clientId" "hail-web"
@@ -136,7 +156,7 @@ ConfigMap. */}}
     "protocol" "openid-connect"
     "publicClient" false
     "clientAuthenticatorType" "client-secret"
-    "secret" "REPLACED-BY-RENDER-REALM-INITCONTAINER"
+    "secret" "REPLACED-BY-RENDER-REALM:HAIL_JOIN_CLIENT_SECRET"
     "standardFlowEnabled" false
     "directAccessGrantsEnabled" true
     "serviceAccountsEnabled" false
@@ -149,7 +169,7 @@ ConfigMap. */}}
     "protocol" "openid-connect"
     "publicClient" false
     "clientAuthenticatorType" "client-secret"
-    "secret" "REPLACED-BY-RENDER-REALM-INITCONTAINER"
+    "secret" "REPLACED-BY-RENDER-REALM:HAIL_ADMIN_CLIENT_SECRET"
     "standardFlowEnabled" false
     "directAccessGrantsEnabled" false
     "serviceAccountsEnabled" true
@@ -171,7 +191,7 @@ ConfigMap. */}}
   "emailVerified" true
   "requiredActions" (list)
   "attributes" (dict "tier" (list $tier) "guest" (list "false"))
-  "credentials" (list (dict "type" "password" "value" $simPw "temporary" false))
+  "credentials" (list (dict "type" "password" "value" "REPLACED-BY-RENDER-REALM:SIM_RIDER_PASSWORD" "temporary" false))
 ) }}
 {{- end }}
 
@@ -183,7 +203,7 @@ ConfigMap. */}}
     "emailVerified" true
     "requiredActions" (list)
     "attributes" (dict "tier" (list "beta") "guest" (list "false"))
-    "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+    "credentials" (list (dict "type" "password" "value" "REPLACED-BY-RENDER-REALM:FIXTURE_PASSWORD" "temporary" false))
   )
   (dict
     "id" "00000000-0000-0000-0001-000000000002"
@@ -192,7 +212,7 @@ ConfigMap. */}}
     "emailVerified" true
     "requiredActions" (list)
     "attributes" (dict "tier" (list "standard") "guest" (list "false"))
-    "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+    "credentials" (list (dict "type" "password" "value" "REPLACED-BY-RENDER-REALM:FIXTURE_PASSWORD" "temporary" false))
   )
 }}
 
@@ -203,7 +223,7 @@ ConfigMap. */}}
   "emailVerified" true
   "requiredActions" (list)
   "attributes" (dict "tier" (list "standard") "guest" (list "false"))
-  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+  "credentials" (list (dict "type" "password" "value" "REPLACED-BY-RENDER-REALM:FIXTURE_PASSWORD" "temporary" false))
 }}
 
 {{- $opsUser := dict
@@ -214,7 +234,7 @@ ConfigMap. */}}
   "requiredActions" (list)
   "attributes" (dict "tier" (list "standard") "guest" (list "false"))
   "realmRoles" (list "ops")
-  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+  "credentials" (list (dict "type" "password" "value" "REPLACED-BY-RENDER-REALM:FIXTURE_PASSWORD" "temporary" false))
 }}
 
 {{/* hail-admin's own service account, granted manage-users in this realm
@@ -237,7 +257,7 @@ not either, or the Admin API returns 401). */}}
   "emailVerified" true
   "requiredActions" (list)
   "attributes" (dict "guest" (list "false"))
-  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+  "credentials" (list (dict "type" "password" "value" "REPLACED-BY-RENDER-REALM:FIXTURE_PASSWORD" "temporary" false))
 }}
 
 {{/* Valid rider-audience token with no guest claim; exists only for the e2e guest-rule test. */}}
@@ -248,7 +268,7 @@ not either, or the Admin API returns 401). */}}
   "emailVerified" true
   "requiredActions" (list)
   "attributes" (dict "tier" (list "standard"))
-  "credentials" (list (dict "type" "password" "value" $fixturePw "temporary" false))
+  "credentials" (list (dict "type" "password" "value" "REPLACED-BY-RENDER-REALM:FIXTURE_PASSWORD" "temporary" false))
 }}
 
 {{- $users := concat $simRiders $demoRiders (list $spammer $opsUser $noTierUser $noGuestUser $serviceAccountUser) }}
@@ -289,14 +309,14 @@ Keycloak has no such thing. */}}
     )
     "org.keycloak.keys.KeyProvider" (list
       (dict
-        "name" "hail-demo-signing-key"
+        "name" "hail-signing-key"
         "providerId" "rsa"
         "config" (dict
           "priority" (list "1000")
           "enabled" (list "true")
           "active" (list "true")
-          "privateKey" (list $signingKey)
-          "certificate" (list $signingCert)
+          "privateKey" (list "REPLACED-BY-RENDER-REALM:REALM_SIGNING_KEY")
+          "certificate" (list "REPLACED-BY-RENDER-REALM:REALM_SIGNING_CERT")
         )
       )
     )
@@ -313,6 +333,20 @@ data:
   KEYCLOAK_ADMIN_PASSWORD: {{ $adminPasswordB64 }}
   HAIL_JOIN_CLIENT_SECRET: {{ $joinSecretB64 }}
   HAIL_ADMIN_CLIENT_SECRET: {{ $adminSecretB64 }}
+  {{- range $key, $value := $imported }}
+  {{ $key }}: {{ $value }}
+  {{- end }}
+---
+# rider-simulator's copy of the simulated riders' password, rendered here for
+# the same reason as join-credentials below.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rider-simulator-credentials
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+data:
+  KEYCLOAK_SIM_PASSWORD: {{ $imported.SIM_RIDER_PASSWORD }}
 ---
 # The join service's copy of the client secrets. Rendered here, not in
 # join.yaml, because a first install generates the values in this template

@@ -1,0 +1,6 @@
+# The laptop's known passwords, passed only by hack/up.sh. Never use this file
+# for an install that others can reach.
+keycloak:
+  testPasswords:
+    simRider: "hail-sim-rider-test-pw"
+    fixture: "hail-fixture-test-pw"

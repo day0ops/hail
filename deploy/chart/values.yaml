@@ -121,7 +121,7 @@ keycloak:
   # hack/up.sh overrides this from KEYCLOAK_IMAGE in deploy/platform/versions.env.
   image: quay.io/keycloak/keycloak:26.8.2
   # hack/up.sh overrides this from YQ_IMAGE in deploy/platform/versions.env.
-  # Renders the realm import's placeholder client secrets with yq before
+  # Fills in the realm import's placeholder credentials with yq before
   # Keycloak starts.
   realmRenderImage: mikefarah/yq:4.47.2
   # PUBLIC_URL (spec 10): the origin browsers and kgateway use, no path.
@@ -142,12 +142,15 @@ keycloak:
       memory: 512Mi
     limits:
       memory: 1Gi
-  # Local-dev-only test fixtures, not secrets (spec 9: "Passwords are fixed
-  # locally"). Read directly by rider-simulator and the E2E suite instead of
-  # being redefined elsewhere.
+  # Passwords of the realm's built-in users: simRider for the simulated
+  # riders, fixture for demo-rider-1, demo-rider-2, ops and the test users.
+  # Empty generates one on first install and keeps it on upgrade. Both are in
+  # the infra namespace's Secret keycloak-credentials, as SIM_RIDER_PASSWORD
+  # and FIXTURE_PASSWORD. Keycloak reads them only on first install, so an
+  # upgrade that sets a different one fails.
   testPasswords:
-    simRider: "hail-sim-rider-test-pw"
-    fixture: "hail-fixture-test-pw"
+    simRider: ""
+    fixture: ""
 
 # Applied to every service unless it sets its own.
 defaultResources:
@@ -305,10 +308,11 @@ services:
     replicas: 1
     # Singleton: two would double the configured rider load.
     strategy: Recreate
+    secretEnv:
+      KEYCLOAK_SIM_PASSWORD: rider-simulator-credentials
     env:
       AUTH_MODE: gateway
       KEYCLOAK_TOKEN_URL: "http://ingress.{{ .Release.Namespace }}{{ .Values.keycloak.relativePath }}/realms/hail/protocol/openid-connect/token"
-      KEYCLOAK_SIM_PASSWORD: "{{ .Values.keycloak.testPasswords.simRider }}"
       TRIP_URL: "http://ingress.{{ .Release.Namespace }}/api/trips"
       QUERY_URL: "http://ingress.{{ .Release.Namespace }}/api/query"
       BROWSE_QPS: "10"

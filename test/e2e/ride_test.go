@@ -11,7 +11,6 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,7 +136,7 @@ func login(t *testing.T, username, password string) rider {
 // demoRider returns a demo fixture rider. The rider-simulator drives
 // every sim-rider-NN user continuously, so the suite must never use those.
 func demoRider(t *testing.T, n int) rider {
-	return login(t, fmt.Sprintf("demo-rider-%d", n), fixturePassword)
+	return login(t, fmt.Sprintf("demo-rider-%d", n), fixturePassword(t))
 }
 
 // send sends a request as r (anonymous when nil) and returns the status and
@@ -843,7 +842,7 @@ func TestForgedRiderHeaderIsOverwritten(t *testing.T) {
 // ops realm role.
 func TestOpsRouteRequiresOpsRole(t *testing.T) {
 	const url = queryURL + "/ops/snapshot"
-	ops := login(t, "ops", fixturePassword)
+	ops := login(t, "ops", fixturePassword(t))
 	rider1 := demoRider(t, 1)
 
 	for _, tc := range []struct {
@@ -868,16 +867,10 @@ func TestOpsRouteRequiresOpsRole(t *testing.T) {
 // TestAdminServiceAccountTokenRejected asserts a valid realm token without
 // the rider audience (hail-admin's service account) is rejected.
 func TestAdminServiceAccountTokenRejected(t *testing.T) {
-	enc := kubectl(t, "-n", "rideshare-infra", "get", "secret", "keycloak-credentials",
-		"-o", "jsonpath={.data.HAIL_ADMIN_CLIENT_SECRET}")
-	secret, err := base64.StdEncoding.DecodeString(enc)
-	if err != nil {
-		t.Fatalf("decode hail-admin client secret: %v", err)
-	}
 	form := url.Values{
 		"grant_type":    {"client_credentials"},
 		"client_id":     {"hail-admin"},
-		"client_secret": {string(secret)},
+		"client_secret": {keycloakCredential(t, "HAIL_ADMIN_CLIENT_SECRET")},
 	}
 	resp, err := httpClient.PostForm(gatewayURL+"/auth/realms/"+keycloakRealm+"/protocol/openid-connect/token", form)
 	if err != nil {
@@ -909,7 +902,7 @@ func TestAdminServiceAccountTokenRejected(t *testing.T) {
 // tier claim is rejected, so a forged x-rider-tier can never reach a backend
 // (claimsToHeaders skips absent claims).
 func TestTierlessTokenRejected(t *testing.T) {
-	r := login(t, "test-no-tier", fixturePassword)
+	r := login(t, "test-no-tier", fixturePassword(t))
 	if tier := decodeClaims(t, r.token).Tier; tier != "" {
 		t.Fatalf("test-no-tier token has tier %q, want none", tier)
 	}

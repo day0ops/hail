@@ -52,3 +52,17 @@ After a code change, run `make images && make up`. Never run `make e2e` and `mak
 | http://localhost:8082 | Jaeger |
 
 `make up` prints the command that reads the Keycloak admin password.
+
+## Passwords and upgrades
+
+The chart generates the Keycloak signing key and the passwords of the built-in users on first install and keeps them on upgrade. They are in the Secret `keycloak-credentials` in `rideshare-infra`. Only `make up` uses fixed passwords, from `deploy/platform/local-values.yaml`.
+
+This reads the password of `demo-rider-1`, `demo-rider-2` and `ops` on any install:
+
+```bash
+kubectl -n rideshare-infra get secret keycloak-credentials -o jsonpath='{.data.FIXTURE_PASSWORD}' | base64 -d
+```
+
+Keycloak imports the realm only once. For a change to `deploy/chart/templates/keycloak-realm.yaml`, run `make down && make images && make up`.
+
+`helm upgrade` fails if you set a different `keycloak.testPasswords` value, because Keycloak would keep the old password. It also fails on an install from before generated credentials: delete that install and start again.
