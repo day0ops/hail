@@ -97,7 +97,7 @@ If the second attack shows `Error`, there may have been no trip in progress to a
 
 ## 6. Fault injection
 
-On simulated trips the effect takes 40 to 75 seconds to show. Book a ride yourself and it shows in about 10 seconds.
+Book a ride yourself and the effect shows in 10 to 20 seconds. On simulated trips alone it usually takes about a minute, and sometimes longer than 90 seconds.
 
 1. **Click Start.** This runs "Inject 100% 503". Then book a ride in the rider app: choose a drop-off, press **See price**, then **Confirm ride**.
    **Say:** "Every call to the matching service now fails. The mesh returns the error, and the service itself is healthy."
