@@ -1083,7 +1083,11 @@ type podMonitor struct {
 			MatchNames []string `json:"matchNames"`
 		} `json:"namespaceSelector"`
 		Selector struct {
-			MatchLabels map[string]string `json:"matchLabels"`
+			MatchLabels      map[string]string `json:"matchLabels"`
+			MatchExpressions []struct {
+				Key      string `json:"key"`
+				Operator string `json:"operator"`
+			} `json:"matchExpressions"`
 		} `json:"selector"`
 		PodTargetLabels     []string `json:"podTargetLabels"`
 		PodMetricsEndpoints []struct {
@@ -1173,6 +1177,10 @@ func TestPodMonitor(t *testing.T) {
 	}
 	if scraped == 0 {
 		t.Fatal("no annotated Deployment rendered; the check would pass vacuously")
+	}
+	// Istio's waypoint pod inherits part-of and names its port 15020 metrics.
+	if x := m.Spec.Selector.MatchExpressions; len(x) != 1 || x[0].Key != "gateway.networking.k8s.io/gateway-name" || x[0].Operator != "DoesNotExist" {
+		t.Errorf("selector expressions %+v, want gateway pods left out", x)
 	}
 }
 

@@ -1,7 +1,7 @@
 {{- if .Values.prometheus.podMonitor.enabled }}
 # Hail's own pods only: the platform already scrapes the waypoints and the
 # ingress, and a second scrape would double the console's 4xx and 5xx counts.
-# Gateway pods carry part-of too, but none has a port named metrics.
+# The waypoint pod carries part-of and has a port named metrics too.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -18,6 +18,9 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/part-of: hail
+    matchExpressions:
+      - key: gateway.networking.k8s.io/gateway-name
+        operator: DoesNotExist
   podTargetLabels: [app, version]
   podMetricsEndpoints:
     - port: metrics
