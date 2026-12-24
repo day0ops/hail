@@ -40,9 +40,10 @@ const (
 	// churn a new connection for almost every call.
 	maxIdleConnsPerHost = 64
 
-	// idleTimeout bounds how long a keep-alive connection can sit idle
-	// between requests.
-	idleTimeout = 120 * time.Second
+	// idleTimeout is longer than the hour Envoy keeps an idle connection, so
+	// the proxy always closes first. A server that closes first can drop a
+	// request already on its way, which the caller sees as a 503.
+	idleTimeout = 65 * time.Minute
 )
 
 // ErrBodyTooLarge is returned by ReadJSON when the request body exceeds

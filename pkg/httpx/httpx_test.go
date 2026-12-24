@@ -184,3 +184,13 @@ func TestClientIdleConnsPerHost(t *testing.T) {
 		t.Errorf("MaxIdleConnsPerHost = %d, want %d", got, maxIdleConnsPerHost)
 	}
 }
+
+// Envoy keeps an idle upstream connection for an hour. A server that closes
+// first can drop a request the proxy has just sent on it, which the caller
+// sees as a 503.
+func TestServerOutlastsTheProxysIdleConnections(t *testing.T) {
+	srv := NewServer(":0", http.NotFoundHandler(), func() bool { return true })
+	if srv.IdleTimeout <= time.Hour {
+		t.Errorf("IdleTimeout %v, want more than the proxies' 1h", srv.IdleTimeout)
+	}
+}
