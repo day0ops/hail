@@ -118,7 +118,7 @@ func TestPreflightReportsEachCheck(t *testing.T) {
 			t.Cleanup(srv.Close)
 			c.JWKSURL = srv.URL
 		},
-		"trips-flowing": func(_ *testing.T, c *preflight.Checker) { c.Trips = fakeTrips{last: now.Add(-31 * time.Second)} },
+		"trips-flowing": func(_ *testing.T, c *preflight.Checker) { c.Trips = fakeTrips{last: now.Add(-61 * time.Second)} },
 		"scenarios-reverted": func(_ *testing.T, c *preflight.Checker) {
 			c.Scenarios = fakeScenarios{views: []engine.ScenarioView{{Name: "canary", CurrentStep: 2}, {Name: "zero-trust"}}}
 		},
@@ -290,5 +290,15 @@ func TestStubIsolationNonTLSAnswerIsReached(t *testing.T) {
 		if ch.Name == "stub-isolation" && ch.OK {
 			t.Fatalf("plain HTTP answer counted as isolated: %+v", ch)
 		}
+	}
+}
+
+// TestQuietSpellIsNotAFailure allows the pauses of up to about 45 s that 20
+// cars leave between trip events.
+func TestQuietSpellIsNotAFailure(t *testing.T) {
+	c := healthy(t)
+	c.Trips = fakeTrips{last: now.Add(-45 * time.Second)}
+	if r := c.Run(context.Background()); !r.OK {
+		t.Errorf("preflight fails 45 s after the last trip event: %+v", r.Checks)
 	}
 }

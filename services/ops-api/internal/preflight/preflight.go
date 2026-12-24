@@ -42,8 +42,9 @@ const (
 	checkTimeout = 3 * time.Second
 	// stubTimeout bounds the direct-to-stub probe.
 	stubTimeout = 2 * time.Second
-	// tripsWindow is how recent the last trip event must be.
-	tripsWindow = 30 * time.Second
+	// tripsWindow is how recent the last trip event must be. A healthy fleet of
+	// 20 cars pauses for up to about 45 s.
+	tripsWindow = 60 * time.Second
 )
 
 // gateways must be Programmed: kgateway's ingress and the app waypoint.
