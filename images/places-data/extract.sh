@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Usage: extract.sh <in.osm.pbf> <out.jsonl>
+# Usage: extract.sh <in.osm.pbf> <out.jsonl> [min entries]
 # Turns addressed features and named POIs into one JSON object per line:
 # {"label","kind","category","lat","lng"}, plus "notable":true on POIs tagged
 # wikidata or wikipedia (the search ranks those first). Areas and lines are
 # reduced to the mean of their first ring. Public transport is stations and
 # stop areas (category "transit_stop"), not each platform and stop position.
 # Near-duplicates are merged. The places service drops anything outside the
-# service area polygon at load.
+# service area polygon at load. Fails under the minimum, 10000 unless a test
+# lowers it: the city has about 200000, so fewer means the extraction broke.
 set -euo pipefail
 
 in=$1
 out=$2
+min_entries=${3:-10000}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -103,4 +105,9 @@ tr -d '\036' < "$tmp/features.geojsonseq" \
   | merge_nearby' \
   > "$out"
 
-echo "gazetteer: $(wc -l < "$out") entries, $(wc -c < "$out") bytes"
+entries=$(($(wc -l < "$out")))
+echo "gazetteer: $entries entries, $(wc -c < "$out") bytes"
+if ((entries < min_entries)); then
+  echo "ERROR: the gazetteer has $entries entries, want at least $min_entries" >&2
+  exit 1
+fi

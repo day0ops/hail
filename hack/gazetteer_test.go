@@ -32,6 +32,21 @@ func point(id, props string, lat, lng float64) string {
 // relations and returns its output lines.
 func gazetteer(t *testing.T, features, stopAreas []string) []string {
 	t.Helper()
+	out, msg, err := extract(t, features, stopAreas, "1")
+	if err != nil {
+		t.Fatalf("extract.sh: %v:\n%s", err, msg)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
+}
+
+// extract runs extract.sh on the fixtures with any extra arguments. It
+// returns the output file and what the script printed.
+func extract(t *testing.T, features, stopAreas []string, args ...string) (out, msg string, err error) {
+	t.Helper()
 	dir := t.TempDir()
 	for name, content := range map[string]string{
 		"osmium":     fakeOsmium,
@@ -42,17 +57,32 @@ func gazetteer(t *testing.T, features, stopAreas []string) []string {
 			t.Fatal(err)
 		}
 	}
-	out := filepath.Join(dir, "out.jsonl")
-	cmd := exec.Command("bash", "../images/places-data/extract.sh", "in.osm.pbf", out)
+	out = filepath.Join(dir, "out.jsonl")
+	cmd := exec.Command("bash", append([]string{"../images/places-data/extract.sh", "in.osm.pbf", out}, args...)...)
 	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "FIXTURES="+dir)
-	if msg, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("extract.sh: %v:\n%s", err, msg)
+	printed, err := cmd.CombinedOutput()
+	return out, string(printed), err
+}
+
+// TestGazetteerTooSmall fails the image build when the extraction finds next
+// to nothing, as it would if osmium changed its export format.
+func TestGazetteerTooSmall(t *testing.T) {
+	cafe := point("n1", `"amenity":"cafe","name":"Blue Bottle"`, 37.7826, -122.4084)
+	for _, c := range []struct {
+		name     string
+		features []string
+		args     []string
+		want     string
+	}{
+		{"default floor", []string{cafe}, nil, "ERROR: the gazetteer has 1 entries, want at least 10000"},
+		{"no entries", nil, []string{"1"}, "ERROR: the gazetteer has 0 entries, want at least 1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if _, msg, err := extract(t, c.features, nil, c.args...); err == nil || !strings.Contains(msg, c.want) {
+				t.Errorf("err %v, want %q:\n%s", err, c.want, msg)
+			}
+		})
 	}
-	data, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
 
 func wantLines(t *testing.T, got, want []string) {
