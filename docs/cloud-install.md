@@ -41,7 +41,7 @@ The chart is at `oci://australia-southeast1-docker.pkg.dev/field-engineering-apa
 | Value | Set it to |
 |---|---|
 | `keycloak.publicURL` | The public address, such as `https://hail.example.com`, with no path. |
-| `keycloak.exposeAdmin` | `false`, so the Keycloak admin console is not public. The default is `true`. |
+| `keycloak.exposeAdmin` | Leave it at `false`, the default, so the Keycloak admin console is not public. |
 | `gateway.service.type` | `LoadBalancer` |
 | `gateway.service.annotations` | Your cloud's load balancer settings, such as which address ranges may connect. Keep the client's address if you can, because the limit on wrong join codes is per address. |
 | `gateway.tls.enabled` | `true`. Plain HTTP then redirects to HTTPS. |
@@ -53,7 +53,7 @@ The chart is at `oci://australia-southeast1-docker.pkg.dev/field-engineering-apa
 | `tracing.backend.name`, `tracing.backend.namespace`, `tracing.backend.port` | The Service of the trace collector. |
 | `history.seedTimeZone` | The time zone for the sample ride history, such as `Europe/London`. |
 
-Leave `keycloak.testPasswords` empty, so that the chart generates the passwords. Never use `deploy/platform/local-values.yaml` here: its passwords are public.
+Leave `keycloak.testPasswords` empty, so that the chart generates the passwords. Never use `deploy/platform/local-values.yaml` here: its passwords are public, and it exposes the Keycloak admin console.
 
 ### Install
 

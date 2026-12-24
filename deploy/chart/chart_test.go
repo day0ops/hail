@@ -551,20 +551,20 @@ func TestIngressTLSNeedsHTTPSURL(t *testing.T) {
 	}
 }
 
-// TestKeycloakAdminHidden checks exposeAdmin=false routes only the hail
-// realm and theme assets to Keycloak.
+// TestKeycloakAdminHidden checks only the hail realm and theme assets are
+// routed to Keycloak by default, while the laptop routes all of it.
 func TestKeycloakAdminHidden(t *testing.T) {
-	cases := []struct {
-		exposeAdmin string
-		want        []string
+	for _, c := range []struct {
+		name string
+		args []string
+		want []string
 	}{
-		{"true", []string{"/auth"}},
-		{"false", []string{"/auth/realms/hail", "/auth/resources"}},
-	}
-	for _, c := range cases {
-		t.Run("exposeAdmin="+c.exposeAdmin, func(t *testing.T) {
+		{"chart default", nil, []string{"/auth/realms/hail", "/auth/resources"}},
+		{"laptop", []string{"--values", localValues}, []string{"/auth"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			var got []string
-			for _, r := range routes(t, render(t, "--set", "keycloak.exposeAdmin="+c.exposeAdmin)) {
+			for _, r := range routes(t, render(t, c.args...)) {
 				for _, rule := range r.Spec.Rules {
 					toKeycloak := false
 					for _, b := range rule.BackendRefs {
@@ -584,8 +584,8 @@ func TestKeycloakAdminHidden(t *testing.T) {
 	}
 }
 
-// localValues are the laptop's values; they fix the passwords, and only
-// hack/up.sh passes them.
+// localValues are the laptop's values; they fix the passwords and expose the
+// Keycloak admin console. Only hack/up.sh passes them.
 const localValues = "../platform/local-values.yaml"
 
 // installedKeys are the keycloak-credentials keys that must match the realm
@@ -626,6 +626,7 @@ func localPasswords(t *testing.T) (simRider, fixture string) {
 	}
 	var v struct {
 		Keycloak struct {
+			ExposeAdmin   bool `json:"exposeAdmin"`
 			TestPasswords struct {
 				SimRider string `json:"simRider"`
 				Fixture  string `json:"fixture"`

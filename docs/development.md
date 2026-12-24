@@ -83,7 +83,7 @@ make e2e KUBE_CONTEXT=my-cluster PUBLIC_URL=https://hail.example.com JAEGER_URL=
 | Address | What it is |
 |---|---|
 | http://localhost:8080 | Hail |
-| http://localhost:8080/auth/admin | Keycloak admin console, user `admin` |
+| http://localhost:8080/auth/admin | Keycloak admin console, user `admin`. Only `make up` exposes it. |
 | http://localhost:8081/kiali | Kiali |
 | http://localhost:8082 | Jaeger |
 

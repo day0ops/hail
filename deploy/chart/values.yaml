@@ -145,7 +145,7 @@ keycloak:
   # http://localhost:8080/auth/realms/hail.
   relativePath: /auth
   # Routes /auth/admin and the master realm. Keep off on a public address.
-  exposeAdmin: true
+  exposeAdmin: false
   # Audience the rider clients' tokens carry and the gateway JWT provider requires.
   audience: hail-api
   adminUsername: admin
