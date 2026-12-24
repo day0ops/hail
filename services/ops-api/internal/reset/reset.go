@@ -98,6 +98,8 @@ type Join interface {
 type Step struct {
 	Name       string `json:"name"`
 	DurationMs int64  `json:"durationMs"`
+	// Failed tells a failed step, or a failed recovery, from those that worked.
+	Failed bool `json:"failed,omitempty"`
 }
 
 // Result is the POST /reset body.
@@ -219,7 +221,7 @@ func (r *Resetter) reset(ctx context.Context, rv engine.Reverter) (Result, error
 	timed := func(ctx context.Context, s step) error {
 		t := time.Now()
 		err := s.run(ctx)
-		res.Steps = append(res.Steps, Step{Name: s.name, DurationMs: time.Since(t).Milliseconds()})
+		res.Steps = append(res.Steps, Step{Name: s.name, DurationMs: time.Since(t).Milliseconds(), Failed: err != nil})
 		if err != nil {
 			return fmt.Errorf("reset: %w", &StepError{Step: s.name, Err: err})
 		}

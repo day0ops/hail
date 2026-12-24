@@ -181,6 +181,16 @@ func stepNames(res reset.Result) []string {
 	return out
 }
 
+func failedSteps(res reset.Result) []string {
+	var out []string
+	for _, s := range res.Steps {
+		if s.Failed {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
 func TestResetSequenceOrder(t *testing.T) {
 	r := &recorder{}
 	res, err := newResetter(r, nil).Reset(context.Background())
@@ -219,6 +229,9 @@ func TestResetFailureRestartsSimulators(t *testing.T) {
 	if names := stepNames(res); !slices.Equal(names, []string{"revert-scenarios", "stop-simulators", "purge-streams", "start-simulators"}) {
 		t.Fatalf("steps = %v", names)
 	}
+	if failed := failedSteps(res); !slices.Equal(failed, []string{"purge-streams"}) {
+		t.Fatalf("failed steps = %v, want only purge-streams: the recovery worked", failed)
+	}
 }
 
 // TestResetNamesTheFailedStepWhenRecoveryFailsToo fails a step and then
@@ -227,13 +240,16 @@ func TestResetNamesTheFailedStepWhenRecoveryFailsToo(t *testing.T) {
 	r := &recorder{hang: "purge OPS", fail: "scale driver-simulator 1"}
 	rs := newResetter(r, nil)
 	rs.Timeout = 50 * time.Millisecond
-	_, err := rs.Reset(context.Background())
+	res, err := rs.Reset(context.Background())
 	var stepErr *reset.StepError
 	if !errors.As(err, &stepErr) || stepErr.Step != "purge-streams" {
 		t.Fatalf("Reset error = %v, want the purge-streams step named", err)
 	}
 	if !strings.Contains(err.Error(), "start-simulators") {
 		t.Fatalf("Reset error = %v, want the failed recovery reported", err)
+	}
+	if failed := failedSteps(res); !slices.Equal(failed, []string{"purge-streams", "start-simulators"}) {
+		t.Fatalf("failed steps = %v, want the failed step and its recovery", failed)
 	}
 }
 

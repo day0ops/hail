@@ -141,6 +141,8 @@ export interface PreflightReport {
 export interface ResetStep {
   name: string;
   durationMs: number;
+  /** Set on a step that failed, or a recovery after it that failed too. */
+  failed?: boolean;
 }
 
 /** reset.Result, the POST /reset body. */
