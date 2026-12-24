@@ -61,6 +61,8 @@ To install a published release without building anything, run `HAIL_VERSION=v0.1
 
 `make down` deletes the cluster.
 
+To let an audience join from their own phones, install Hail on a cluster with a public HTTPS address. See [Cloud install](docs/cloud-install.md).
+
 > [!WARNING]
 > Hail is a demo. The laptop install uses fixed, public passwords, so don't expose it to a network you don't trust.
 
@@ -73,9 +75,11 @@ To install a published release without building anything, run `HAIL_VERSION=v0.1
 | kind can't create the cluster because a port is in use | Free ports 8080, 8081 and 8082 on your computer. |
 | `/ops` says "Presenter access only" | You are signed in as a rider. Press **Go to Ride** and log out from the account menu, or open the console in another browser profile. |
 | The console says "Preflight: 1 failing" | Click it to see the check. `scenarios-reverted` means a scenario is still on, so revert it or press **Reset**. |
+| Phones can't open the join link | They can't reach `localhost`. Use a [cloud install](docs/cloud-install.md). |
 
 ## Documentation
 
+- [Cloud install](docs/cloud-install.md): the field kit and Helm routes, and the chart values that matter.
 - [Architecture](docs/architecture.md): services, namespaces, traffic paths and the event model.
 - [Scenarios](docs/scenarios.md): steps, mesh features used and which scenarios can't run together.
 - [Development](docs/development.md): repo layout, build and test commands, and settings.
