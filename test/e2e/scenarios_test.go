@@ -181,17 +181,8 @@ func testFaultInjection(t *testing.T, ops rider) {
 	const name = "fault-injection"
 	useScenario(t, ops, name)
 
-	stepped := time.Now()
-	stepNext(t, ops, name)
-	// The 90 s budget runs from the step, so the step's own time counts.
-	waitEvidence(t, ops, "2+ riders searching within 90s of the 100% 503 step", time.Until(stepped.Add(90*time.Second)), func(e evidenceView) bool {
-		return e.Scenarios.Matching.Searching >= 2
-	})
-
-	revertScenario(t, ops, name)
-	waitEvidence(t, ops, "no rider searching after revert", 90*time.Second, func(e evidenceView) bool {
-		return e.Scenarios.Matching.Searching == 0
-	})
+	c := connect(t)
+	testRidersSearching(t, c, ops, name)
 	// Trips matched once the abort was lifted waited long, so the delay's
 	// effect counts only once they have left the window.
 	waitEvidence(t, ops, "time to match back under 10 s", freshWindowTimeout, func(e evidenceView) bool {
@@ -204,15 +195,86 @@ func testFaultInjection(t *testing.T, ops rider) {
 	if v := stepNext(t, ops, name); v.CurrentStep != 2 {
 		t.Fatalf("%s at step %d, want 2", name, v.CurrentStep)
 	}
+	bookMatched(t, c, demoRider(t, 1))
 	waitEvidence(t, ops, "time to match p50 over 10 s under a 12 s delay", 180*time.Second, func(e evidenceView) bool {
 		p := e.Scenarios.Matching.TimeToMatchP50Ms
 		return p != nil && *p > 10000
 	})
 }
 
+// testRidersSearching checks riders are left searching at the 100% 503 step
+// and matched after a revert. The demo riders book, because the simulator can
+// go 90 s without two bookings.
+func testRidersSearching(t *testing.T, c cluster, ops rider, name string) {
+	t.Helper()
+	riders := []rider{demoRider(t, 1), demoRider(t, 2)}
+	for _, r := range riders {
+		waitIdle(t, r, c.activeRides)
+	}
+
+	stepped := time.Now()
+	stepNext(t, ops, name)
+	trips := make([]string, len(riders))
+	for i, r := range riders {
+		trips[i] = bookUnmatched(t, c, r)
+	}
+	// The 90 s budget runs from the step, so the step's own time counts.
+	waitEvidence(t, ops, "2+ riders searching within 90s of the 100% 503 step", time.Until(stepped.Add(90*time.Second)), func(e evidenceView) bool {
+		return e.Scenarios.Matching.Searching >= 2
+	})
+
+	revertScenario(t, ops, name)
+	for i, r := range riders {
+		if state := waitFirstState(t, r, trips[i]); state != api.TripDriverAssigned {
+			t.Errorf("%s's trip %s went from Requested to %s after the revert, want DriverAssigned", r.username, trips[i], state)
+		}
+		if err := cancelBooking(r, trips[i]); err != nil {
+			t.Error(err)
+		}
+	}
+	waitEvidence(t, ops, "no rider searching after revert", 90*time.Second, func(e evidenceView) bool {
+		return e.Scenarios.Matching.Searching == 0
+	})
+}
+
+// bookUnmatched books a ride for r that stays unmatched. A ride matched
+// before the waypoint has the fault is cancelled and booked again.
+func bookUnmatched(t *testing.T, c cluster, r rider) string {
+	t.Helper()
+	const (
+		faultApplied = 30 * time.Second
+		unmatchedFor = 8 * time.Second
+	)
+	for deadline := time.Now().Add(faultApplied); time.Now().Before(deadline); {
+		waitIdle(t, r, c.activeRides)
+		tripID, err := bookRide(r)
+		if err != nil {
+			t.Fatalf("%s: book: %v", r.username, err)
+		}
+		if staysRequested(r, tripID, unmatchedFor) {
+			return tripID
+		}
+		if err := cancelBooking(r, tripID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Fatalf("%s: rides still matched %s after the fault step", r.username, faultApplied)
+	return ""
+}
+
+// staysRequested reports whether r's trip is still Requested after d.
+func staysRequested(r rider, tripID string, d time.Duration) bool {
+	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(pollEvery) {
+		if tr, err := currentTrip(r); err == nil && tr != nil && tr.ID == tripID && tr.State != api.TripRequested {
+			return false
+		}
+	}
+	return true
+}
+
 // bookMatched books a ride for r and cancels it once it has been matched.
-// The simulator's few matches a minute can miss one replica of three for
-// minutes, so waits on that replica add their own.
+// The simulator makes only a few matches a minute, so waits that need one
+// add their own.
 func bookMatched(t *testing.T, c cluster, r rider) {
 	t.Helper()
 	waitIdle(t, r, c.activeRides)
