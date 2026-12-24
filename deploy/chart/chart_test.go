@@ -1347,3 +1347,64 @@ func TestImagesMatchVersions(t *testing.T) {
 		}
 	}
 }
+
+type resourceRequests struct {
+	Requests struct {
+		CPU    string `json:"cpu"`
+		Memory string `json:"memory"`
+	} `json:"requests"`
+}
+
+// TestWorkloadsRequestResources checks every container that carries the demo
+// reserves CPU and memory, so a busy shared cluster cannot starve it. The two
+// NATS helpers use next to nothing.
+func TestWorkloadsRequestResources(t *testing.T) {
+	idle := []string{"reloader", "nats-box"}
+	check := func(name string, r resourceRequests) {
+		if r.Requests.CPU == "" || r.Requests.Memory == "" {
+			t.Errorf("%s requests cpu %q and memory %q, want both", name, r.Requests.CPU, r.Requests.Memory)
+		}
+	}
+	type workload struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Name      string           `json:"name"`
+						Resources resourceRequests `json:"resources"`
+					} `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	manifests := render(t)
+	for _, kind := range []string{"Deployment", "StatefulSet"} {
+		for _, w := range ofKind[workload](t, manifests, kind) {
+			for _, c := range w.Spec.Template.Spec.Containers {
+				if !slices.Contains(idle, c.Name) {
+					check(w.Metadata.Name+"/"+c.Name, c.Resources)
+				}
+			}
+		}
+	}
+
+	type gatewayParameters struct {
+		Spec struct {
+			Kube struct {
+				EnvoyContainer struct {
+					Resources resourceRequests `json:"resources"`
+				} `json:"envoyContainer"`
+			} `json:"kube"`
+		} `json:"spec"`
+	}
+	params := ofKind[gatewayParameters](t, manifests, "GatewayParameters")
+	if len(params) == 0 {
+		t.Fatal("no GatewayParameters")
+	}
+	for _, p := range params {
+		check("ingress", p.Spec.Kube.EnvoyContainer.Resources)
+	}
+}

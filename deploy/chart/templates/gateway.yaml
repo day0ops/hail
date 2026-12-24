@@ -14,6 +14,11 @@ spec:
         # is never served. Browser traffic is outside the mesh anyway, so it
         # skips ztunnel; the ingress's own calls stay in the mesh.
         ambient.istio.io/bypass-inbound-capture: "true"
+    envoyContainer:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
     service:
       type: {{ .Values.gateway.service.type }}
       {{- with .Values.gateway.service.annotations }}
