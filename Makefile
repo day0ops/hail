@@ -107,10 +107,11 @@ e2e:
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 90m
 
 # Needs `make up`; drives the browser with Playwright on desktop and phone
-# viewports in both themes: booking a ride to completion, trip history, and
-# guest join (the guest it creates deletes itself). Not part of `make e2e`,
-# and never run alongside it: both book rides as the same demo riders, and
-# one rider can hold only one active ride. Chromium is installed on first
+# viewports in both themes: booking a ride to completion, trip history, guest
+# join (the guest it creates deletes itself), then the presenter console,
+# which steps scenarios and resets the demo. Not part of `make e2e`, and never
+# run alongside it: both book rides as the same demo riders, and one rider can
+# hold only one active ride. Chromium is installed on first
 # use; screenshots land in web/e2e/screenshots/. HAIL_FIXTURE_PASSWORD
 # defaults to the release's keycloak.testPasswords.fixture.
 PUBLIC_URL ?= http://localhost:8080
@@ -125,8 +126,8 @@ e2e-ui: web-deps
 	cd web && PUBLIC_URL="$(PUBLIC_URL)" npx playwright test -c e2e/playwright.config.ts
 
 # Needs `make up`; runs `make e2e`, then `make e2e-ui`, with zero-trust at
-# step 2 (the lock-down) and reverts it on exit. The Go suite skips the
-# tests that change scenario state (HAIL_LOCKDOWN=1).
+# step 2 (the lock-down) and reverts it on exit. Both skip the tests that
+# change scenario state (HAIL_LOCKDOWN=1).
 e2e-lockdown:
 	hack/e2e-lockdown.sh
 

@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
+import type { FeatureCollection, Point } from "geojson";
+import type { GeoJSONSource } from "maplibre-gl";
+import type { ScenarioView } from "../src/console/api";
+import type { CarProps } from "../src/console/map/fleetMotion";
+import type {} from "../src/console/map/mapHandle";
 import type { DriverPosition, PositionEvent, RiderView } from "../src/ride/types";
 
-/** Per-project options: which demo rider logs in and which app theme is shown. */
+/** Per-project options: which fixture user logs in and which app theme is shown. */
 export interface RideOptions {
   rider: string;
   theme: "night" | "soft";
@@ -171,6 +176,15 @@ export class LegSpeeds {
 const TERMINAL = new Set(["Completed", "Cancelled", "NoDriverFound"]);
 const CANCELLABLE = new Set(["Requested", "DriverAssigned", "DriverArrived"]);
 
+/** Cancels a trip, unless it has moved on (started or ended) since it was read, which answers 409. */
+async function cancelTrip(token: string, tripId: string): Promise<void> {
+  const res = await fetch(`${PUBLIC_URL}/api/trips/rides/${encodeURIComponent(tripId)}/cancel`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok && res.status !== 409) throw new Error(`cancel trip ${tripId}: HTTP ${res.status}`);
+}
+
 /**
  * Leaves the rider with no active trip, so a run that failed mid-ride cannot
  * wedge the next one: a trip that can still be cancelled is cancelled, and one
@@ -185,12 +199,7 @@ export async function ensureRiderIdle(username: string): Promise<void> {
     const { trip, driver } = await riderView(token);
     if (!trip || TERMINAL.has(trip.state)) return;
     if (CANCELLABLE.has(trip.state)) {
-      const res = await fetch(`${PUBLIC_URL}/api/trips/rides/${encodeURIComponent(trip.id)}/cancel`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      // 409 means the trip moved on (started or ended) since the snapshot; look again.
-      if (!res.ok && res.status !== 409) throw new Error(`cancel leftover trip ${trip.id}: HTTP ${res.status}`);
+      await cancelTrip(token, trip.id);
     } else {
       const speed = driver?.status === "ontrip" ? driver.speed : 0;
       if (deadline === undefined || (!paced && speed > 0)) {
@@ -437,8 +446,8 @@ export async function fetchJoinCode(): Promise<{ code: string; joinUrl: string; 
 }
 
 /**
- * Deletes a guest and its history through join's public self-delete, which also works under the lock-down. The
- * refresh token buys a fresh access token first, so an expired one does not matter; a guest whose session has
+ * Cancels a guest's ride, which would run on without it, then deletes the guest and its history through join's
+ * public self-delete, which also works under the lock-down. The refresh token buys a fresh access token first, so an expired one does not matter; a guest whose session has
  * already ended counts as deleted.
  */
 export async function deleteGuest(refreshToken: string): Promise<void> {
@@ -450,6 +459,152 @@ export async function deleteGuest(refreshToken: string): Promise<void> {
   if (refreshed.status === 401) return;
   if (!refreshed.ok) throw new Error(`guest refresh: HTTP ${refreshed.status}`);
   const { accessToken } = (await refreshed.json()) as { accessToken: string };
+  const { trip } = await riderView(accessToken);
+  if (trip && CANCELLABLE.has(trip.state)) await cancelTrip(accessToken, trip.id);
   const res = await fetch(`${PUBLIC_URL}/api/join/me`, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
   if (res.status !== 204) throw new Error(`DELETE /api/join/me: HTTP ${res.status}`);
+}
+
+/** Cancels the guest's ride on a phone: the arriving sheet peeks, so Cancel is reached by expanding it. */
+export async function cancelOnPhone(page: Page): Promise<void> {
+  const grabber = page.locator(".sheet__grabber");
+  await grabber.click();
+  await expect(grabber).toHaveAttribute("aria-expanded", "true");
+  await settled(page, { camera: false });
+  const panel = ridePanel(page);
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await panel.getByRole("button", { name: "Cancel ride" }).click();
+  await expect(panel.getByRole("heading", { name: "Your ride was cancelled" })).toBeVisible();
+}
+
+/** The stored guest's refresh token, kept in test memory only to delete the guest afterwards. */
+export function storedRefreshToken(page: Page): Promise<string | undefined> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("hail.guest");
+    return raw ? (JSON.parse(raw) as { refreshToken?: string }).refreshToken : undefined;
+  });
+}
+
+/** The stored guest's identity, never its tokens. */
+export function storedGuest(page: Page): Promise<{ id: string; name: string } | null> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("hail.guest");
+    const guest = raw ? (JSON.parse(raw) as { guest?: { id: string; name: string } }).guest : undefined;
+    return guest ? { id: guest.id, name: guest.name } : null;
+  });
+}
+
+/** True under `make e2e-lockdown`, whose zero-trust scenario no spec may revert. */
+export const LOCKDOWN = process.env.HAIL_LOCKDOWN === "1";
+
+/** Longest a scenario step may take: the gateway ends its request after 90 s. */
+export const STEP_S = 90;
+
+/**
+ * Reverts every scenario, active or not: the engine refuses a revert while a
+ * step runs, so this also waits out a step that a failed test left behind.
+ */
+export async function revertScenarios(): Promise<void> {
+  const token = await apiToken("ops");
+  const headers = { Authorization: `Bearer ${token}` };
+  for (const { name } of await apiJSON<ScenarioView[]>(token, "GET", "/api/ops/scenarios")) {
+    await expect
+      .poll(async () => (await fetch(`${PUBLIC_URL}/api/ops/scenarios/${name}/revert`, { method: "POST", headers })).status, {
+        message: `revert ${name}`,
+        timeout: STEP_S * 1000,
+      })
+      .toBe(200);
+  }
+}
+
+/** Opens the presenter console in theme, with its map readable by drawnCars. */
+export async function openConsole(page: Page, username: string, theme: RideOptions["theme"]): Promise<void> {
+  await page.addInitScript((t) => {
+    localStorage.setItem("hail.theme", t);
+    window.__hailExposeMap = true;
+  }, theme);
+  await login(page, username, "/ops");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+}
+
+/** How many cars the console map draws, of one kind or in all. */
+export function drawnCars(page: Page, kind?: CarProps["kind"]): Promise<number> {
+  return page.evaluate((k) => {
+    const map = window.__hailConsoleMap;
+    if (!map?.getLayer("fleet-cars")) return 0;
+    return map.queryRenderedFeatures({ layers: ["fleet-cars"] }).filter((f) => !k || f.properties.kind === k).length;
+  }, kind);
+}
+
+/** How many features one of the console map's layers draws. */
+export function drawnFeatures(page: Page, layer: string): Promise<number> {
+  return page.evaluate((id) => window.__hailConsoleMap?.queryRenderedFeatures({ layers: [id] }).length ?? 0, layer);
+}
+
+/** One of the console's top bar counters. */
+export function counter(page: Page, label: string): Locator {
+  return page.locator(".console__counter", { hasText: label }).locator("b");
+}
+
+/**
+ * Waits until the console's map has loaded and draws the fleet: every driver
+ * the top bar counts, at least the starting 20, has its car on the map. A few
+ * can be out of view, since the fastest road between two places in the city
+ * can leave it. No overlay covers them.
+ */
+export async function expectFleet(page: Page, timeoutS = MARGIN_S): Promise<void> {
+  await expect(async () => {
+    const drivers = Number(await counter(page, "Drivers").textContent());
+    expect(drivers, "drivers counted").toBeGreaterThanOrEqual(20);
+    const { cars, inView, loaded } = await page.evaluate(async () => {
+      const map = window.__hailConsoleMap;
+      const source = map?.getSource<GeoJSONSource>("fleet-cars");
+      if (!map || !source) return { cars: 0, inView: 0, loaded: false };
+      const { features } = (await source.getData()) as FeatureCollection<Point>;
+      const bounds = map.getBounds();
+      const inView = features.filter((f) => bounds.contains(f.geometry.coordinates as [number, number])).length;
+      return { cars: features.length, inView, loaded: map.isSourceLoaded("openmaptiles") };
+    });
+    expect(loaded, "map tiles loaded").toBe(true);
+    expect(cars, "cars on the map").toBe(drivers);
+    expect(inView, "cars in view").toBeGreaterThanOrEqual(cars - 3);
+    expect(await drawnCars(page), "cars drawn").toBeGreaterThanOrEqual(inView);
+    expect(await page.locator(".console__rebuilding").count(), "overlays over the map").toBe(0);
+  }).toPass({ timeout: timeoutS * 1000 });
+}
+
+/** A scenario's card in the console's rail. */
+export function scenarioCard(page: Page, title: string): Locator {
+  return page.getByRole("article", { name: title, exact: true });
+}
+
+/**
+ * Presses a button of a scenario's card and waits for the notice that it
+ * worked. A lock step's notice says it was verified.
+ */
+export async function stepCard(page: Page, title: string, button: string, outcome: string, verified = false): Promise<void> {
+  await scenarioCard(page, title).getByRole("button", { name: button, exact: true }).click();
+  const notice = page.locator(".console__notice--ok");
+  await expect(notice.locator("b")).toHaveText(`${title} · ${outcome}`, { timeout: STEP_S * 1000 });
+  await expect(notice.locator("span")).toHaveText(verified ? /^verified in \d+\.\d s$/ : /^in \d+\.\d s$/);
+}
+
+/**
+ * Records every text that elements matching selector show from now on, for
+ * states that can come and go between two looks. Returns a reader.
+ */
+export async function recordTexts(page: Page, selector: string): Promise<() => Promise<string[]>> {
+  const texts = await page.evaluateHandle((sel) => {
+    const seen: string[] = [];
+    const look = () => {
+      for (const el of document.querySelectorAll(sel)) {
+        const text = el.textContent;
+        if (text && el.checkVisibility() && !seen.includes(text)) seen.push(text);
+      }
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+    look();
+    return seen;
+  }, selector);
+  return () => texts.jsonValue();
 }

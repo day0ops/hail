@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { act, cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -33,7 +33,10 @@ beforeEach(() => {
   evidence = replay(false);
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  delete window.__hailExposeMap;
+});
 
 describe("ConsoleMap", () => {
   it("keeps the map slot the console grid lays out, with its legend", async () => {
@@ -67,6 +70,18 @@ describe("ConsoleMap", () => {
     evidence = e;
     await renderMap();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("gives the map only to a page that asked for it, until it unmounts", async () => {
+    await renderMap();
+    expect(window.__hailConsoleMap).toBeUndefined();
+    cleanup();
+
+    window.__hailExposeMap = true;
+    await renderMap();
+    expect(window.__hailConsoleMap).toBe(map);
+    cleanup();
+    expect("__hailConsoleMap" in window).toBe(false);
   });
 
   it("zooms from its own buttons", async () => {

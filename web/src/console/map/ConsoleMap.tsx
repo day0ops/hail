@@ -4,6 +4,7 @@ import { useTheme } from "../../theme/ThemeProvider";
 import { useConsoleQueries } from "../useConsoleQueries";
 import { useOpsFleet, type FleetState } from "../useOpsFleet";
 import { GuestLabels } from "./GuestLabels";
+import { exposeMap } from "./mapHandle";
 import { SERVICE_AREA_BOUNDS } from "./serviceArea";
 import { useFleetAnimation } from "./useFleetAnimation";
 import { useTripLegs } from "./useTripLegs";
@@ -60,9 +61,11 @@ function useLasting(value: boolean, ms: number): boolean {
 }
 
 function Fleet({ trips, drivers, snapshots }: FleetState) {
+  const map = useMap();
   const { theme } = useTheme();
   const legs = useTripLegs(trips, drivers);
   useFleetAnimation({ trips, drivers, legs, snapshots }, theme);
+  useEffect(() => (map ? exposeMap(map) : undefined), [map]);
   return <GuestLabels trips={trips} drivers={drivers} legs={legs} />;
 }
 

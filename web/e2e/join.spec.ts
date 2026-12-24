@@ -1,24 +1,21 @@
-import { expect, type Page } from "@playwright/test";
-import { deleteGuest, fetchJoinCode, login, MARGIN_S, MATCH_S, ridePanel, SCREENSHOTS, settled, test, watchPage } from "./helpers";
+import { expect } from "@playwright/test";
+import {
+  cancelOnPhone,
+  deleteGuest,
+  fetchJoinCode,
+  login,
+  MARGIN_S,
+  MATCH_S,
+  ridePanel,
+  SCREENSHOTS,
+  settled,
+  storedGuest,
+  storedRefreshToken,
+  test,
+  watchPage,
+} from "./helpers";
 
 test.setTimeout((MATCH_S + 4 * MARGIN_S) * 1000);
-
-/** The stored guest's refresh token, kept in test memory only to delete the guest afterwards. */
-function storedRefreshToken(page: Page): Promise<string | undefined> {
-  return page.evaluate(() => {
-    const raw = localStorage.getItem("hail.guest");
-    return raw ? (JSON.parse(raw) as { refreshToken?: string }).refreshToken : undefined;
-  });
-}
-
-/** The stored guest's identity, never its tokens. */
-function storedGuest(page: Page): Promise<{ id: string; name: string } | null> {
-  return page.evaluate(() => {
-    const raw = localStorage.getItem("hail.guest");
-    const guest = raw ? (JSON.parse(raw) as { guest?: { id: string; name: string } }).guest : undefined;
-    return guest ? { id: guest.id, name: guest.name } : null;
-  });
-}
 
 test("a guest joins from the code, books until a driver is assigned, cancels and resumes after a reload", async ({ page, theme, isMobile }, info) => {
   test.skip(!isMobile, "the audience joins on phones");
@@ -54,14 +51,7 @@ test("a guest joins from the code, books until a driver is assigned, cancels and
     await settled(page);
     await shot("02-arriving");
 
-    // The arriving sheet peeks; Cancel is reached by expanding it, as a rider would.
-    const grabber = page.locator(".sheet__grabber");
-    await grabber.click();
-    await expect(grabber).toHaveAttribute("aria-expanded", "true");
-    await settled(page, { camera: false });
-    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
-    await panel.getByRole("button", { name: "Cancel ride" }).click();
-    await expect(panel.getByRole("heading", { name: "Your ride was cancelled" })).toBeVisible();
+    await cancelOnPhone(page);
     await settled(page, { camera: false });
     await shot("03-cancelled");
 

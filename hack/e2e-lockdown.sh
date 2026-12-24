@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs `make e2e` and `make e2e-ui` under the zero-trust lock-down: advances
 # zero-trust to step 2 through ops-api, runs both suites with
-# HAIL_LOCKDOWN=1, under which the Go suite skips the tests that would
-# change scenario state, and always reverts zero-trust on exit.
+# HAIL_LOCKDOWN=1, under which they skip the tests that would change
+# scenario state, and always reverts zero-trust on exit.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -73,4 +73,4 @@ wait_waypoints_settled
 
 cd "$REPO_ROOT"
 HAIL_LOCKDOWN=1 make e2e
-make e2e-ui
+HAIL_LOCKDOWN=1 make e2e-ui
