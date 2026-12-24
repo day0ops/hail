@@ -1,0 +1,17 @@
+{{- if and .Values.gateway.tls.enabled .Values.gateway.tls.clusterIssuer }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  secretName: {{ .Values.gateway.tls.secretName }}
+  dnsNames:
+    - {{ include "hail.publicHostname" . }}
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: {{ .Values.gateway.tls.clusterIssuer }}
+{{- end }}

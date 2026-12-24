@@ -149,6 +149,39 @@ func TestPreflightReportsEachCheck(t *testing.T) {
 	}
 }
 
+// TestPreflightNamesBrokenListener checks a listener that fails on its
+// certificate fails the check: kgateway still reports the Gateway itself as
+// Programmed.
+func TestPreflightNamesBrokenListener(t *testing.T) {
+	cases := []struct {
+		name, https, wantDetail string
+		wantOK                  bool
+	}{
+		{name: "all programmed", https: "True", wantDetail: "ingress, waypoint programmed", wantOK: true},
+		{name: "no certificate", https: "False", wantDetail: "not programmed: ingress listener https"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := gateway("ingress", "True")
+			var listeners []any
+			for name, status := range map[string]string{"http": "True", "redirect": "True", "https": tc.https} {
+				listeners = append(listeners, map[string]any{
+					"name":       name,
+					"conditions": []any{map[string]any{"type": "Programmed", "status": status}},
+				})
+			}
+			g.Object["status"].(map[string]any)["listeners"] = listeners
+			c := healthy(t)
+			c.Kube.(*kubetest.Fake).Put(g)
+			for _, ch := range c.Run(context.Background()).Checks {
+				if ch.Name == preflight.CheckGatewaysReady && (ch.OK != tc.wantOK || ch.Detail != tc.wantDetail) {
+					t.Errorf("check %+v, want ok %v, detail %q", ch, tc.wantOK, tc.wantDetail)
+				}
+			}
+		})
+	}
+}
+
 func TestPreflightDetails(t *testing.T) {
 	c := healthy(t)
 	c.Scenarios = fakeScenarios{views: []engine.ScenarioView{{Name: "canary", CurrentStep: 2}, {Name: "resilience", CurrentStep: -1}}}

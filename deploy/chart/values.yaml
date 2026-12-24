@@ -19,6 +19,23 @@ mesh:
   # policies name. It must match the Istio install.
   trustDomain: cluster.local
 
+# The public ingress. Its hostname comes from keycloak.publicURL.
+gateway:
+  service:
+    # LoadBalancer on a cloud.
+    type: NodePort
+    # The HTTP node port, used only with NodePort. hack/kind.yaml maps 30080
+    # to localhost:8080.
+    nodePort: 30080
+    annotations: {}
+  tls:
+    # Serves the public hostname over HTTPS and redirects its plain HTTP
+    # there. Needs an https keycloak.publicURL.
+    enabled: false
+    secretName: ingress-tls
+    # cert-manager ClusterIssuer; empty means the Secret is supplied by hand.
+    clusterIssuer: ""
+
 # The platform's Prometheus server (hack/up.sh installs it). L4 policies,
 # including the zero-trust scenario's (ops-api passes it to scenario
 # manifests), admit its identity, namespace and serviceAccount, on the
@@ -114,6 +131,8 @@ keycloak:
   # to a path-less hostname when computing the issuer, which this pins to
   # http://localhost:8080/auth/realms/hail.
   relativePath: /auth
+  # Routes /auth/admin and the master realm. Keep off on a public address.
+  exposeAdmin: true
   # Audience the rider clients' tokens carry and the gateway JWT provider requires.
   audience: hail-api
   adminUsername: admin

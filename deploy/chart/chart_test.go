@@ -5,10 +5,12 @@ package chart_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,19 @@ type filter struct {
 	RequestHeaderModifier *struct {
 		Remove []string `json:"remove"`
 	} `json:"requestHeaderModifier"`
+	RequestRedirect *redirect `json:"requestRedirect"`
+}
+
+type redirect struct {
+	Scheme     string `json:"scheme"`
+	Port       int    `json:"port"`
+	StatusCode int    `json:"statusCode"`
+}
+
+type parentRef struct {
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	SectionName string `json:"sectionName"`
 }
 
 type httpRoute struct {
@@ -35,13 +50,17 @@ type httpRoute struct {
 		Name string `json:"name"`
 	} `json:"metadata"`
 	Spec struct {
-		Rules []struct {
+		ParentRefs []parentRef `json:"parentRefs"`
+		Rules      []struct {
 			Matches []struct {
 				Path struct {
 					Value string `json:"value"`
 				} `json:"path"`
 			} `json:"matches"`
-			Filters []filter `json:"filters"`
+			Filters     []filter `json:"filters"`
+			BackendRefs []struct {
+				Name string `json:"name"`
+			} `json:"backendRefs"`
 		} `json:"rules"`
 	} `json:"spec"`
 }
@@ -50,6 +69,17 @@ type httpRoute struct {
 // output holds generated secrets, so it is never logged.
 func render(t *testing.T, args ...string) []byte {
 	t.Helper()
+	out, err := helmTemplate(t, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// helmTemplate is render for charts that may fail; the error carries helm's
+// stderr.
+func helmTemplate(t *testing.T, args ...string) ([]byte, error) {
+	t.Helper()
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Fatal("helm is required on PATH to render the chart")
 	}
@@ -57,9 +87,9 @@ func render(t *testing.T, args ...string) []byte {
 	cmd := exec.Command("helm", append([]string{"template", "hail", ".", "--namespace", "rideshare"}, args...)...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("helm template: %v: %s", err, stderr.String())
+		return nil, fmt.Errorf("helm template: %w: %s", err, stderr.String())
 	}
-	return out.Bytes()
+	return out.Bytes(), nil
 }
 
 // ofKind decodes every rendered manifest of kind into a T.
@@ -290,4 +320,250 @@ func TestIngressDropsIdleOSRMConnectionsFirst(t *testing.T) {
 		}
 	}
 	t.Error("no BackendConfigPolicy targets the osrm Service")
+}
+
+type listener struct {
+	Name     string `json:"name"`
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
+	Hostname string `json:"hostname"`
+	TLS      *struct {
+		Mode            string `json:"mode"`
+		CertificateRefs []struct {
+			Name string `json:"name"`
+		} `json:"certificateRefs"`
+	} `json:"tls"`
+}
+
+type gateway struct {
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Spec struct {
+		Listeners []listener `json:"listeners"`
+	} `json:"spec"`
+}
+
+type servicePort struct {
+	Port     int `json:"port"`
+	NodePort int `json:"nodePort"`
+}
+
+type gatewayParameters struct {
+	Spec struct {
+		Kube struct {
+			Service struct {
+				Type             string            `json:"type"`
+				ExtraAnnotations map[string]string `json:"extraAnnotations"`
+				Ports            []servicePort     `json:"ports"`
+			} `json:"service"`
+		} `json:"kube"`
+	} `json:"spec"`
+}
+
+type certificate struct {
+	Spec struct {
+		SecretName string   `json:"secretName"`
+		DNSNames   []string `json:"dnsNames"`
+		IssuerRef  struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		} `json:"issuerRef"`
+	} `json:"spec"`
+}
+
+func ingressListeners(t *testing.T, manifests []byte) []listener {
+	t.Helper()
+	for _, g := range ofKind[gateway](t, manifests, "Gateway") {
+		if g.Metadata.Name == "ingress" {
+			return g.Spec.Listeners
+		}
+	}
+	t.Fatal("no ingress Gateway rendered")
+	return nil
+}
+
+func ingressParameters(t *testing.T, manifests []byte) gatewayParameters {
+	t.Helper()
+	params := ofKind[gatewayParameters](t, manifests, "GatewayParameters")
+	if len(params) != 1 {
+		t.Fatalf("%d GatewayParameters rendered, want 1", len(params))
+	}
+	return params[0]
+}
+
+// ingressSections maps each HTTPRoute attached to the ingress to the
+// listeners it names; "" means all of them.
+func ingressSections(t *testing.T, manifests []byte) map[string][]string {
+	t.Helper()
+	sections := map[string][]string{}
+	for _, r := range routes(t, manifests) {
+		for _, ref := range r.Spec.ParentRefs {
+			if ref.Name == "ingress" && (ref.Kind == "" || ref.Kind == "Gateway") {
+				sections[r.Metadata.Name] = append(sections[r.Metadata.Name], ref.SectionName)
+			}
+		}
+	}
+	return sections
+}
+
+// TestIngressDefaultsUnchanged pins the laptop ingress: plain HTTP for any
+// host on the node port kind maps to localhost:8080.
+func TestIngressDefaultsUnchanged(t *testing.T) {
+	out := render(t)
+	want := []listener{{Name: "http", Port: 80, Protocol: "HTTP"}}
+	if got := ingressListeners(t, out); !reflect.DeepEqual(got, want) {
+		t.Errorf("listeners %+v, want %+v", got, want)
+	}
+	svc := ingressParameters(t, out).Spec.Kube.Service
+	if svc.Type != "NodePort" || !slices.Equal(svc.Ports, []servicePort{{Port: 80, NodePort: 30080}}) {
+		t.Errorf("service type %q, ports %+v; want NodePort 30080 for port 80", svc.Type, svc.Ports)
+	}
+	if n := len(ofKind[certificate](t, out, "Certificate")); n != 0 {
+		t.Errorf("%d Certificates rendered, want none", n)
+	}
+	if got, want := ingressSections(t, out), map[string][]string{"ingress-routes": {""}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ingress routes %v, want %v", got, want)
+	}
+}
+
+// TestIngressTLS checks the public ingress: browsers get HTTPS and a
+// redirect to it, while in-cluster callers keep plain HTTP on the Service
+// name.
+func TestIngressTLS(t *testing.T) {
+	const annotation = "service.beta.kubernetes.io/aws-load-balancer-scheme"
+	out := render(t,
+		"--set", "keycloak.publicURL=https://hail.example.com",
+		"--set", "gateway.tls.enabled=true",
+		"--set", "gateway.tls.clusterIssuer=letsencrypt-dns",
+		"--set", "gateway.service.type=LoadBalancer",
+		"--set", "gateway.service.annotations."+strings.ReplaceAll(annotation, ".", `\.`)+"=internet-facing",
+	)
+
+	listeners := ingressListeners(t, out)
+	if len(listeners) != 3 {
+		t.Fatalf("%d listeners, want 3: %+v", len(listeners), listeners)
+	}
+	tls := listeners[2].TLS
+	if tls == nil || tls.Mode != "Terminate" || len(tls.CertificateRefs) != 1 ||
+		tls.CertificateRefs[0].Name != "ingress-tls" {
+		t.Errorf("https listener TLS %+v, want Terminate with Secret ingress-tls", tls)
+	}
+	listeners[2].TLS = nil
+	wantListeners := []listener{
+		{Name: "http", Port: 80, Protocol: "HTTP", Hostname: "ingress.rideshare"},
+		{Name: "redirect", Port: 80, Protocol: "HTTP", Hostname: "hail.example.com"},
+		{Name: "https", Port: 443, Protocol: "HTTPS", Hostname: "hail.example.com"},
+	}
+	if !reflect.DeepEqual(listeners, wantListeners) {
+		t.Errorf("listeners %+v, want %+v", listeners, wantListeners)
+	}
+
+	wantSections := map[string][]string{"ingress-routes": {"http", "https"}, "ingress-redirect": {"redirect"}}
+	if got := ingressSections(t, out); !reflect.DeepEqual(got, wantSections) {
+		t.Errorf("ingress routes %v, want %v", got, wantSections)
+	}
+	checkRedirect(t, out, redirect{Scheme: "https", StatusCode: 301})
+
+	certs := ofKind[certificate](t, out, "Certificate")
+	if len(certs) != 1 {
+		t.Fatalf("%d Certificates, want 1", len(certs))
+	}
+	spec := certs[0].Spec
+	if spec.SecretName != "ingress-tls" || !slices.Equal(spec.DNSNames, []string{"hail.example.com"}) ||
+		spec.IssuerRef.Kind != "ClusterIssuer" || spec.IssuerRef.Name != "letsencrypt-dns" {
+		t.Errorf("Certificate %+v, want hail.example.com in ingress-tls from ClusterIssuer letsencrypt-dns", spec)
+	}
+
+	svc := ingressParameters(t, out).Spec.Kube.Service
+	if svc.Type != "LoadBalancer" || svc.ExtraAnnotations[annotation] != "internet-facing" {
+		t.Errorf("service type %q, annotations %v; want LoadBalancer with %s", svc.Type, svc.ExtraAnnotations, annotation)
+	}
+	if len(svc.Ports) != 0 {
+		t.Errorf("service ports %+v, want none: they only pin node ports", svc.Ports)
+	}
+}
+
+// TestIngressTLSOnAnotherPort checks a public URL with a port: the listeners
+// match on the bare hostname, the redirect goes to the port, and without an
+// issuer the Secret is left to the installer.
+func TestIngressTLSOnAnotherPort(t *testing.T) {
+	out := render(t,
+		"--set", "keycloak.publicURL=https://hail.localtest.me:8443",
+		"--set", "gateway.tls.enabled=true",
+	)
+	for _, l := range ingressListeners(t, out)[1:] {
+		if l.Hostname != "hail.localtest.me" {
+			t.Errorf("listener %s hostname %q, want hail.localtest.me", l.Name, l.Hostname)
+		}
+	}
+	checkRedirect(t, out, redirect{Scheme: "https", Port: 8443, StatusCode: 301})
+	if n := len(ofKind[certificate](t, out, "Certificate")); n != 0 {
+		t.Errorf("%d Certificates without a ClusterIssuer, want none", n)
+	}
+}
+
+// checkRedirect checks ingress-redirect does nothing but redirect.
+func checkRedirect(t *testing.T, manifests []byte, want redirect) {
+	t.Helper()
+	for _, r := range routes(t, manifests) {
+		if r.Metadata.Name != "ingress-redirect" {
+			continue
+		}
+		if len(r.Spec.Rules) != 1 {
+			t.Fatalf("%d redirect rules, want 1", len(r.Spec.Rules))
+		}
+		rule := r.Spec.Rules[0]
+		if len(rule.Matches) != 0 || len(rule.BackendRefs) != 0 || len(rule.Filters) != 1 {
+			t.Fatalf("redirect rule %+v, want one filter for every path and no backend", rule)
+		}
+		if got := rule.Filters[0].RequestRedirect; got == nil || *got != want {
+			t.Errorf("redirect %+v, want %+v", got, want)
+		}
+		return
+	}
+	t.Error("no ingress-redirect HTTPRoute rendered")
+}
+
+// TestIngressTLSNeedsHTTPSURL checks a TLS ingress refuses a plain-http
+// public URL, which would give tokens an issuer browsers never reach.
+func TestIngressTLSNeedsHTTPSURL(t *testing.T) {
+	const want = "gateway.tls.enabled needs an https keycloak.publicURL"
+	_, err := helmTemplate(t, "--set", "gateway.tls.enabled=true", "--set", "keycloak.publicURL=http://hail.example.com")
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("render error %v, want %q", err, want)
+	}
+}
+
+// TestKeycloakAdminHidden checks exposeAdmin=false routes only the hail
+// realm and theme assets to Keycloak.
+func TestKeycloakAdminHidden(t *testing.T) {
+	cases := []struct {
+		exposeAdmin string
+		want        []string
+	}{
+		{"true", []string{"/auth"}},
+		{"false", []string{"/auth/realms/hail", "/auth/resources"}},
+	}
+	for _, c := range cases {
+		t.Run("exposeAdmin="+c.exposeAdmin, func(t *testing.T) {
+			var got []string
+			for _, r := range routes(t, render(t, "--set", "keycloak.exposeAdmin="+c.exposeAdmin)) {
+				for _, rule := range r.Spec.Rules {
+					toKeycloak := false
+					for _, b := range rule.BackendRefs {
+						toKeycloak = toKeycloak || b.Name == "keycloak"
+					}
+					for _, m := range rule.Matches {
+						if toKeycloak || strings.HasPrefix(m.Path.Value, "/auth") {
+							got = append(got, m.Path.Value)
+						}
+					}
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("Keycloak paths %v, want %v", got, c.want)
+			}
+		})
+	}
 }

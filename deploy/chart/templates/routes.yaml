@@ -7,12 +7,30 @@ metadata:
     app.kubernetes.io/part-of: hail
 spec:
   parentRefs:
+    {{- if .Values.gateway.tls.enabled }}
     - name: ingress
+      sectionName: http
+    - name: ingress
+      sectionName: https
+    {{- else }}
+    - name: ingress
+    {{- end }}
   rules:
     - matches:
+        {{- if .Values.keycloak.exposeAdmin }}
         - path:
             type: PathPrefix
             value: {{ .Values.keycloak.relativePath }}
+        {{- else }}
+        # Login, tokens and account pages, then the theme assets they load.
+        # Other Keycloak paths fall through to web, which answers 404.
+        - path:
+            type: PathPrefix
+            value: {{ .Values.keycloak.relativePath }}/realms/hail
+        - path:
+            type: PathPrefix
+            value: {{ .Values.keycloak.relativePath }}/resources
+        {{- end }}
       filters:
         {{- include "hail.stripRiderHeaders" . | nindent 8 }}
       backendRefs:
@@ -288,6 +306,29 @@ spec:
       backendRefs:
         - name: web
           port: 80
+{{- if .Values.gateway.tls.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ingress-redirect
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: hail
+spec:
+  parentRefs:
+    - name: ingress
+      sectionName: redirect
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            {{- with (urlParse .Values.keycloak.publicURL).host | regexFind ":[0-9]+$" }}
+            port: {{ trimPrefix ":" . }}
+            {{- end }}
+            statusCode: 301
+{{- end }}
 ---
 # osrm, keycloak and tiles live in the infra namespace; the GatewayExtension
 # fetches Keycloak's JWKS from there too.

@@ -78,3 +78,13 @@ token, overwriting whatever the client sent. */}}
   requestHeaderModifier:
     remove: [x-rider-id, x-rider-tier, x-rider-guest]
 {{- end -}}
+
+{{/* The host browsers use, without the port. Only a TLS ingress needs it, so
+it fails unless keycloak.publicURL is https. Args: the root context. */}}
+{{- define "hail.publicHostname" -}}
+{{- $url := urlParse .Values.keycloak.publicURL -}}
+{{- if ne $url.scheme "https" -}}
+{{- fail "gateway.tls.enabled needs an https keycloak.publicURL" -}}
+{{- end -}}
+{{- $url.hostname -}}
+{{- end -}}

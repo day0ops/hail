@@ -15,10 +15,16 @@ spec:
         # skips ztunnel; the ingress's own calls stay in the mesh.
         ambient.istio.io/bypass-inbound-capture: "true"
     service:
-      type: NodePort
+      type: {{ .Values.gateway.service.type }}
+      {{- with .Values.gateway.service.annotations }}
+      extraAnnotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if eq .Values.gateway.service.type "NodePort" }}
       ports:
         - port: 80
-          nodePort: 30080
+          nodePort: {{ .Values.gateway.service.nodePort }}
+      {{- end }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -38,3 +44,20 @@ spec:
     - name: http
       port: 80
       protocol: HTTP
+      {{- if .Values.gateway.tls.enabled }}
+      # In-cluster callers (rider-simulator, join) use the Service name over
+      # plain HTTP and must not be redirected.
+      hostname: ingress.{{ .Release.Namespace }}
+    - name: redirect
+      port: 80
+      protocol: HTTP
+      hostname: {{ include "hail.publicHostname" . }}
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: {{ include "hail.publicHostname" . }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: {{ .Values.gateway.tls.secretName }}
+      {{- end }}

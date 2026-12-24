@@ -222,8 +222,20 @@ func (c *Checker) gateways(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !programmed(g) {
+		conds, _, _ := unstructured.NestedSlice(g.Object, "status", "conditions")
+		if programmed(conds) != "True" {
 			notReady = append(notReady, name)
+			continue
+		}
+		// kgateway reports the Gateway Programmed even when a listener is
+		// not, such as HTTPS without its certificate.
+		listeners, _, _ := unstructured.NestedSlice(g.Object, "status", "listeners")
+		for _, l := range listeners {
+			m, _ := l.(map[string]any)
+			conds, _, _ := unstructured.NestedSlice(m, "conditions")
+			if programmed(conds) == "False" {
+				notReady = append(notReady, fmt.Sprintf("%s listener %v", name, m["name"]))
+			}
 		}
 	}
 	if len(notReady) > 0 {
@@ -232,15 +244,16 @@ func (c *Checker) gateways(ctx context.Context) (string, error) {
 	return strings.Join(gateways, ", ") + " programmed", nil
 }
 
-func programmed(g *unstructured.Unstructured) bool {
-	conds, _, _ := unstructured.NestedSlice(g.Object, "status", "conditions")
+// programmed is the Programmed condition's status, or "" when there is none.
+func programmed(conds []any) string {
 	for _, c := range conds {
 		m, ok := c.(map[string]any)
-		if ok && m["type"] == "Programmed" && m["status"] == "True" {
-			return true
+		if ok && m["type"] == "Programmed" {
+			status, _ := m["status"].(string)
+			return status
 		}
 	}
-	return false
+	return ""
 }
 
 // publicURL accepts any https URL, or plain http on localhost: browsers
