@@ -113,6 +113,8 @@ if [[ -z "$fixture_pw" ]]; then
 fi
 check_realm_claim http://localhost:8080/auth demo-rider-1 "$fixture_pw" guest
 
+prune_node_images "$IMAGE_TAG"
+
 kubectl --context "$CONTEXT" get pods -A -l app.kubernetes.io/part-of=hail
 echo "Hail is up in kind cluster '$CLUSTER_NAME'."
 echo "Kiali: http://localhost:8081/kiali"

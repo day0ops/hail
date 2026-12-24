@@ -147,3 +147,36 @@ ops_api_request() {
   rm -f "$pf_log"
   echo "$status"
 }
+
+# prune_node_images TAG
+# Removes superseded kind.local/hail-* images from every node of
+# $CLUSTER_NAME; each `make images` adds about 0.5 GB that nothing else
+# deletes. An image is superseded when all its names are kind.local/hail-*,
+# none is tagged TAG, the node holds TAG of the same repository and no
+# running container uses it. Failures only warn.
+prune_node_images() {
+  local tag="$1" nodes node
+  [[ "$tag" == dev ]] && return 0
+  if ! nodes="$(kind get nodes --name "$CLUSTER_NAME" 2>/dev/null)"; then
+    echo "WARNING: could not list the nodes of '$CLUSTER_NAME'; superseded images are kept." >&2
+    return 0
+  fi
+  for node in $nodes; do
+    "$CONTAINER_CLI" exec -i "$node" bash -s "$tag" <<'NODE' || echo "WARNING: could not remove every superseded image from $node." >&2
+set -euo pipefail
+ids="$({ crictl ps -o json; crictl images -o json; } | jq -rs --arg tag "$1" '
+  [.[0].containers[] | .imageRef, .imageId, .image.image] as $running
+  | [.[1].images[].repoTags[]] as $tags
+  | .[1].images[]
+  | (.repoTags + .repoDigests) as $names
+  | select($names != [] and all($names[]; startswith("kind.local/hail-")))
+  | select(all($names[]; sub("[:@].*"; "") + ":" + $tag | IN($tags[])))
+  | select(any(.id, $names[]; IN($running[]) or endswith(":" + $tag)) | not)
+  | .id')"
+[[ -z "$ids" ]] && exit 0
+# shellcheck disable=SC2086
+crictl rmi $ids >/dev/null
+echo "Removed $(wc -w <<<"$ids") superseded images from $HOSTNAME."
+NODE
+  done
+}
