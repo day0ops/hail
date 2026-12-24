@@ -28,6 +28,8 @@
 | `make e2e` | Runs the API tests against the running cluster. |
 | `make e2e-ui` | Runs the browser tests against the running cluster. |
 | `make e2e-lockdown` | Runs both end-to-end suites with zero-trust applied. |
+| `make e2e-load` | Fills the session with guests who each book a ride. |
+| `make soak` | Watches a running install for an hour. |
 
 After a code change, run `make images && make up`. `make up` stops if the images are older than the source. Never run `make e2e` and `make e2e-ui` at the same time, because they book rides as the same riders.
 
@@ -45,7 +47,7 @@ After a code change, run `make images && make up`. `make up` stops if the images
 
 ### Another cluster
 
-`make e2e`, `make e2e-ui`, `make e2e-lockdown` and `make reset` also run against an install elsewhere. Each one first prints the context and the public address, and stops if kubectl does not know the context. `make up` and `make down` work on the kind cluster only.
+`make e2e`, `make e2e-ui`, `make e2e-lockdown`, `make e2e-load`, `make soak` and `make reset` also run against an install elsewhere. Each one first prints the context and the public address, and stops if kubectl does not know the context. `make up` and `make down` work on the kind cluster only.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -60,6 +62,18 @@ Set `KUBE_CONTEXT` and `PUBLIC_URL` together, so that both name the same install
 ```bash
 make e2e KUBE_CONTEXT=my-cluster PUBLIC_URL=https://hail.example.com JAEGER_URL=
 ```
+
+## Load and soak checks
+
+`make e2e-load` has 100 guests join and book at the same moment, waits up to 30 minutes for every ride to end, and then ends the session, which deletes every guest and resets the demo. Set `HAIL_GUEST_LOAD` for fewer guests. Don't run it with another suite or while an audience is using the install.
+
+`make soak` needs `jq` and changes nothing. It takes a sample every minute and fails on a restarted pod, 5 minutes without a completed trip, a red preflight check, two failed samples in a row, or a pod whose memory in the last 10 minutes is more than 20% above minutes 10 to 20. It prints where it keeps the samples, and `hack/soak.sh verdict FILE` judges them again. Keep the computer awake for the whole run, for example with `caffeinate -i make soak` on macOS.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SOAK_MINUTES` | `60` | Length of the soak. Runs under 30 minutes skip the memory check. |
+| `SOAK_FILE` | a new file in the temporary folder | Where the samples go. |
+| `SOAK_NAMESPACES` | `$APP_NS $INFRA_NS egress external rogue` | Namespaces whose pods are watched. |
 
 ## Local addresses
 

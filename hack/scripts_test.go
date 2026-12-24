@@ -40,7 +40,8 @@ func cleanEnv() []string {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains([]string{
 			"APP_NS", "CLUSTER_NAME", "INFRA_NS", "JAEGER_URL", "KUBE_CONTEXT", "PUBLIC_URL",
-			"HAIL_FIXTURE_PASSWORD", "HAIL_LOCKDOWN", "MAKEFLAGS", "MAKELEVEL", "MFLAGS",
+			"HAIL_FIXTURE_PASSWORD", "HAIL_GUEST_LOAD", "HAIL_LOCKDOWN", "MAKEFLAGS", "MAKELEVEL", "MFLAGS",
+			"SOAK_FILE", "SOAK_MINUTES", "SOAK_NAMESPACES",
 		}, name)
 	})
 }
@@ -49,6 +50,12 @@ func cleanEnv() []string {
 // and only env on top of a clean environment. It returns the combined output
 // and the fakes' log.
 func run(t *testing.T, env []string, name string, args ...string) (string, []string, error) {
+	t.Helper()
+	return runWith(t, fakes, env, name, args...)
+}
+
+// runWith is run with its own set of fakes.
+func runWith(t *testing.T, fakes map[string]string, env []string, name string, args ...string) (string, []string, error) {
 	t.Helper()
 	dir := t.TempDir()
 	for tool, script := range fakes {
@@ -75,13 +82,15 @@ func run(t *testing.T, env []string, name string, args ...string) (string, []str
 	return string(out), strings.Split(strings.TrimSpace(string(logged)), "\n"), err
 }
 
-// targets are the commands that change a running demo. -o skips the npm
+// targets are the commands that use a running demo. -o skips the npm
 // install.
 var targets = map[string][]string{
 	"reset":        {"hack/reset.sh"},
 	"e2e-lockdown": {"hack/e2e-lockdown.sh"},
 	"e2e-ui":       {"make", "-o", "web-deps", "e2e-ui"},
 	"e2e":          {"make", "e2e"},
+	"e2e-load":     {"make", "e2e-load"},
+	"soak":         {"hack/soak.sh"},
 }
 
 func TestUnknownContextFailsBeforeAnything(t *testing.T) {

@@ -123,6 +123,20 @@ func joinUntilFinal(ctx context.Context, client *http.Client, code string) joinO
 	}
 }
 
+// joinAtOnce makes n joins with code at the same moment, each waiting out
+// its 429s, and returns every outcome.
+func joinAtOnce(ctx context.Context, code string, n int) []joinOutcome {
+	// One connection per attempt, kept for its retries after each 429.
+	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: n}}
+	outcomes := make([]joinOutcome, n)
+	var wg sync.WaitGroup
+	for i := range outcomes {
+		wg.Go(func() { outcomes[i] = joinUntilFinal(ctx, client, code) })
+	}
+	wg.Wait()
+	return outcomes
+}
+
 // refreshGuest exchanges g's refresh token through join, returning the
 // status, the new tokens on 200 and the error code otherwise.
 func refreshGuest(g guest) (int, api.GuestTokens, string, error) {
@@ -302,15 +316,8 @@ func TestGuests(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), joinRunTimeout)
 		defer cancel()
-		// One connection per attempt, kept for its retries after each 429.
-		client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: joinAttempts}}
-		outcomes := make([]joinOutcome, joinAttempts)
 		start := time.Now()
-		var wg sync.WaitGroup
-		for i := range outcomes {
-			wg.Go(func() { outcomes[i] = joinUntilFinal(ctx, client, jc.Code) })
-		}
-		wg.Wait()
+		outcomes := joinAtOnce(ctx, jc.Code, joinAttempts)
 
 		capped := 0
 		var failures []error

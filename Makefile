@@ -4,7 +4,7 @@ SHELL := /bin/bash
 # never installed globally.
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down reset e2e e2e-ui e2e-lockdown spike-up spike-down spike-images spike-workloads spike-check
+.PHONY: web web-deps test test-integration lint image-osrm image-places-data images up down reset e2e e2e-ui e2e-lockdown e2e-load soak spike-up spike-down spike-images spike-workloads spike-check
 
 # Installs the web dependencies when node_modules is missing or older than
 # the lockfile. The stamp is written after a successful npm ci.
@@ -99,9 +99,9 @@ down:
 reset:
 	hack/reset.sh
 
-# e2e, e2e-ui, e2e-lockdown and reset run against KUBE_CONTEXT, APP_NS,
-# INFRA_NS and PUBLIC_URL (defaults in hack/lib.sh). The API tests also read
-# JAEGER_URL, where empty skips the trace check.
+# e2e, e2e-ui, e2e-lockdown, e2e-load, soak and reset run against
+# KUBE_CONTEXT, APP_NS, INFRA_NS and PUBLIC_URL (defaults in hack/lib.sh). The
+# API tests also read JAEGER_URL, where empty skips the trace check.
 
 # Needs `make up`; drives the deployed ride loop through the kgateway ingress.
 # Ride budgets grow with each leg's published speed (see follow in
@@ -135,6 +135,17 @@ e2e-ui: web-deps
 # change scenario state (HAIL_LOCKDOWN=1).
 e2e-lockdown:
 	hack/e2e-lockdown.sh
+
+# Fills the session with HAIL_GUEST_LOAD guests who each book one ride at
+# once, waits for every ride to end, then ends the session, which deletes
+# every guest and resets the demo.
+e2e-load:
+	HAIL_GUEST_LOAD="$${HAIL_GUEST_LOAD:-100}" go test -tags e2e ./test/e2e -run '^TestGuestBookingLoad$$' -count=1 -v -timeout 45m
+
+# Samples a running install for SOAK_MINUTES (default 60) and judges restarts,
+# trips, preflight and memory growth. Changes nothing.
+soak:
+	hack/soak.sh
 
 spike-up:
 	hack/spike/up.sh
