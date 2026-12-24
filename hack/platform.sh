@@ -165,10 +165,12 @@ install_istio_ambient() {
   # so it is safe before install_observability creates Jaeger: nothing uses
   # it until the Telemetry resource references it. MERGE_SLASHES makes
   # waypoint path policies match "//ops" as "/ops". Re-running this on an
-  # existing cluster applies changed settings in place.
+  # existing cluster applies changed settings in place. The default hub,
+  # registry.istio.io, refuses anonymous pulls; Docker Hub has the same images.
   istioctl install \
     --context "$CONTEXT" \
     --set profile=ambient \
+    --set hub=docker.io/istio \
     --set meshConfig.pathNormalization.normalization=MERGE_SLASHES \
     --set "meshConfig.extensionProviders[0].name=otel-tracing" \
     --set "meshConfig.extensionProviders[0].opentelemetry.port=4317" \
