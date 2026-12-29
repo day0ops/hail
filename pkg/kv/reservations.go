@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -120,4 +121,36 @@ func (r *Reservations) Takeover(ctx context.Context, key, fromTripID, toTripID s
 		return fmt.Errorf("kv: takeover %s: %w", key, err)
 	}
 	return nil
+}
+
+// Hold is one reservation: Key is held for TripID.
+type Hold struct {
+	Key, TripID string
+}
+
+// Before returns the holds made before cutoff.
+func (r *Reservations) Before(ctx context.Context, cutoff time.Time) ([]Hold, error) {
+	lister, err := r.KV.ListKeys(ctx)
+	if errors.Is(err, jetstream.ErrNoKeysFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("kv: list holds: %w", err)
+	}
+	defer lister.Stop() //nolint:errcheck
+
+	var holds []Hold
+	for key := range lister.Keys() {
+		entry, err := r.KV.Get(ctx, key)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("kv: read holder of %s: %w", key, err)
+		}
+		if entry.Created().Before(cutoff) {
+			holds = append(holds, Hold{Key: key, TripID: string(entry.Value())})
+		}
+	}
+	return holds, nil
 }

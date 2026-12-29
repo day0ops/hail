@@ -97,12 +97,10 @@ func EnsureInfra(ctx context.Context, js jetstream.JetStream, replicas int) erro
 		},
 		{
 			Bucket:   DriverAssignmentsBucket,
-			TTL:      reservationTTL,
 			Replicas: replicas,
 		},
 		{
 			Bucket:   ActiveRidesBucket,
-			TTL:      reservationTTL,
 			Replicas: replicas,
 		},
 		{

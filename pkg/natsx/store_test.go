@@ -279,13 +279,12 @@ func TestEnsureInfraIdempotent(t *testing.T) {
 		t.Fatalf("want OPS replicas 1, got %d", opsInfo.Config.Replicas)
 	}
 
-	// driver_positions keeps a shorter TTL than the reservation buckets: it
-	// bounds a stale position, not a trip's reservations. The join code
-	// never expires.
+	// Only a position goes stale with time. A hold lasts as long as its trip,
+	// which a paused cluster can stretch overnight.
 	wantTTL := map[string]time.Duration{
 		natsx.DriverPositionsBucket:   10 * time.Minute,
-		natsx.DriverAssignmentsBucket: 30 * time.Minute,
-		natsx.ActiveRidesBucket:       30 * time.Minute,
+		natsx.DriverAssignmentsBucket: 0,
+		natsx.ActiveRidesBucket:       0,
 		natsx.JoinBucket:              0,
 	}
 	for bucket, want := range wantTTL {
