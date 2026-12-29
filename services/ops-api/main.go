@@ -114,7 +114,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("ops-api: connect to nats: %v", err)
 	}
-	// ops-api reads the live feed from OPS, so it is the one to restore it.
+	// Publishing to the live feed and reset both need the OPS stream.
 	if err := natsx.KeepInfra(ctx, nc, js, replicas); err != nil {
 		log.Fatalf("ops-api: ensure infra: %v", err)
 	}

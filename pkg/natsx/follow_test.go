@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nats.go"
 
 	"github.com/day0ops/hail/pkg/natsx"
 )
@@ -27,9 +27,9 @@ func TestFollowOpsDeliversOnlyNewMessages(t *testing.T) {
 	got := make(chan string, 2)
 	done := make(chan error, 1)
 	go func() {
-		done <- natsx.FollowOps(ctx, js, []string{subject}, func(m jetstream.Msg) error {
+		done <- natsx.FollowOps(ctx, js.Conn(), []string{subject}, func(m *nats.Msg) error {
 			var v map[string]string
-			if err := json.Unmarshal(m.Data(), &v); err != nil {
+			if err := json.Unmarshal(m.Data, &v); err != nil {
 				return err
 			}
 			got <- v["n"]
@@ -37,7 +37,7 @@ func TestFollowOpsDeliversOnlyNewMessages(t *testing.T) {
 		})
 	}()
 
-	// The consumer starts asynchronously, so publish until it delivers.
+	// The subscription starts asynchronously, so publish until it delivers.
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {

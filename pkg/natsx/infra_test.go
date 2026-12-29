@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nats.go"
 
 	"github.com/day0ops/hail/pkg/natsx"
 	"github.com/day0ops/hail/pkg/testutil"
@@ -15,24 +15,24 @@ import (
 
 // TestKeepInfraRestoresOps checks that OPS, lost with a restarted server's
 // memory, is back after the reconnect and that a running FollowOps delivers
-// from it again.
+// again, however far the old stream had counted.
 func TestKeepInfraRestoresOps(t *testing.T) {
 	nc, js, err := natsx.Connect(testutil.StartNATS(t), "keep-infra-test")
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	defer nc.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	if err := natsx.KeepInfra(ctx, nc, js, 1); err != nil {
 		t.Fatalf("keep infra: %v", err)
 	}
 
-	got := make(chan string, 100)
+	got := make(chan string, 1000)
 	done := make(chan error, 1)
 	go func() {
-		done <- natsx.FollowOps(ctx, js, []string{"ops.keep"}, func(m jetstream.Msg) error {
-			got <- string(m.Data())
+		done <- natsx.FollowOps(ctx, nc, []string{"ops.keep"}, func(m *nats.Msg) error {
+			got <- string(m.Data)
 			return nil
 		})
 	}()
@@ -58,6 +58,11 @@ func TestKeepInfraRestoresOps(t *testing.T) {
 		}
 	}
 	deliver("before")
+	for range 500 {
+		if _, err := js.Publish(ctx, "ops.keep", []byte("backlog")); err != nil {
+			t.Fatalf("publish backlog: %v", err)
+		}
+	}
 
 	if err := js.DeleteStream(ctx, natsx.OpsStream); err != nil {
 		t.Fatalf("delete %s: %v", natsx.OpsStream, err)

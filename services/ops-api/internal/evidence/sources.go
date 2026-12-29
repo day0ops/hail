@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -97,14 +98,10 @@ func (a *Aggregator) followRides(ctx context.Context, js jetstream.JetStream) er
 
 func (a *Aggregator) followOps(ctx context.Context, js jetstream.JetStream) error {
 	subjects := []string{QuoteSubject, MatchSubject, ReplaySubject, StepSubject, ProbeSubject}
-	return natsx.FollowOps(ctx, js, subjects, func(m jetstream.Msg) error {
-		meta, err := m.Metadata()
-		if err != nil {
-			log.Printf("ops-api: ops metadata: %v", err)
-			return nil
-		}
-		if err := a.ops(time.Now(), m.Subject(), m.Data(), meta.Timestamp); err != nil {
-			log.Printf("ops-api: skip %s message %d: %v", m.Subject(), meta.Sequence.Stream, err)
+	return natsx.FollowOps(ctx, js.Conn(), subjects, func(m *nats.Msg) error {
+		now := time.Now()
+		if err := a.ops(now, m.Subject, m.Data, now); err != nil {
+			log.Printf("ops-api: skip %s message: %v", m.Subject, err)
 		}
 		return nil
 	})
