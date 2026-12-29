@@ -114,7 +114,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("ops-api: connect to nats: %v", err)
 	}
-	if err := natsx.EnsureInfra(ctx, js, replicas); err != nil {
+	// ops-api reads the live feed from OPS, so it is the one to restore it.
+	if err := natsx.KeepInfra(ctx, nc, js, replicas); err != nil {
 		log.Fatalf("ops-api: ensure infra: %v", err)
 	}
 	positions, err := js.KeyValue(ctx, natsx.DriverPositionsBucket)
