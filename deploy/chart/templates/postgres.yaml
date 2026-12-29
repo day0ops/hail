@@ -39,6 +39,7 @@ spec:
         app.kubernetes.io/part-of: hail
     spec:
       serviceAccountName: postgres
+      priorityClassName: hail-pinned
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}

@@ -46,6 +46,7 @@ spec:
         app.kubernetes.io/part-of: hail
     spec:
       serviceAccountName: tiles
+      priorityClassName: hail-pinned
       securityContext:
         fsGroup: 65532
       containers:

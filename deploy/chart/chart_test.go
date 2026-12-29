@@ -1408,3 +1408,64 @@ func TestWorkloadsRequestResources(t *testing.T) {
 		check("ingress", p.Spec.Kube.EnvoyContainer.Resources)
 	}
 }
+
+// TestDiskPodsHavePriority checks every pod with a disk of its own names the
+// chart's PriorityClass. A cloud disk lives in one zone, so on a full node
+// such a pod must be able to replace one that can run elsewhere.
+func TestDiskPodsHavePriority(t *testing.T) {
+	type workload struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			VolumeClaimTemplates []struct{} `json:"volumeClaimTemplates"`
+			Template             struct {
+				Spec struct {
+					PriorityClassName string `json:"priorityClassName"`
+					Volumes           []struct {
+						PersistentVolumeClaim *struct{} `json:"persistentVolumeClaim"`
+					} `json:"volumes"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	type priorityClass struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Value         int  `json:"value"`
+		GlobalDefault bool `json:"globalDefault"`
+	}
+	manifests := render(t)
+	classes := ofKind[priorityClass](t, manifests, "PriorityClass")
+	if len(classes) != 1 {
+		t.Fatalf("%d PriorityClasses, want 1", len(classes))
+	}
+	class := classes[0]
+	if class.Value <= 0 || class.GlobalDefault {
+		t.Errorf("PriorityClass value %d, globalDefault %t: want it above other pods", class.Value, class.GlobalDefault)
+	}
+
+	var pinned []string
+	for _, kind := range []string{"Deployment", "StatefulSet"} {
+		for _, w := range ofKind[workload](t, manifests, kind) {
+			pod := w.Spec.Template.Spec
+			hasDisk := len(w.Spec.VolumeClaimTemplates) > 0
+			for _, v := range pod.Volumes {
+				hasDisk = hasDisk || v.PersistentVolumeClaim != nil
+			}
+			want := ""
+			if hasDisk {
+				want = class.Metadata.Name
+				pinned = append(pinned, w.Metadata.Name)
+			}
+			if pod.PriorityClassName != want {
+				t.Errorf("%s has priorityClassName %q, want %q", w.Metadata.Name, pod.PriorityClassName, want)
+			}
+		}
+	}
+	slices.Sort(pinned)
+	if want := []string{"nats", "postgres", "tiles"}; !slices.Equal(pinned, want) {
+		t.Errorf("workloads with a disk: %v, want %v", pinned, want)
+	}
+}
