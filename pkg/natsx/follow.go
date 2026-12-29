@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -32,29 +33,16 @@ func Follow(ctx context.Context, js jetstream.JetStream, filters []string, fromS
 		cfg.DeliverPolicy = jetstream.DeliverByStartSequencePolicy
 		cfg.OptStartSeq = fromSeq
 	}
-	return follow(ctx, js, RidesStream, cfg, onStart, fn)
-}
 
-// FollowOps is Follow for the OPS stream, delivering only messages
-// published after it starts: OPS is live telemetry, not history.
-func FollowOps(ctx context.Context, js jetstream.JetStream, filters []string, fn func(jetstream.Msg) error) error {
-	return follow(ctx, js, OpsStream, jetstream.OrderedConsumerConfig{
-		FilterSubjects:    filters,
-		DeliverPolicy:     jetstream.DeliverNewPolicy,
-		InactiveThreshold: followInactiveThreshold,
-	}, nil, fn)
-}
-
-func follow(ctx context.Context, js jetstream.JetStream, stream string, cfg jetstream.OrderedConsumerConfig, onStart func(pending uint64), fn func(jetstream.Msg) error) error {
-	cons, err := js.OrderedConsumer(ctx, stream, cfg)
+	cons, err := js.OrderedConsumer(ctx, RidesStream, cfg)
 	if err != nil {
-		return fmt.Errorf("natsx: create follow consumer on %s: %w", stream, err)
+		return fmt.Errorf("natsx: create follow consumer on %s: %w", RidesStream, err)
 	}
 	// The ordered consumer may be recreated under a new name, so the name is
 	// read at exit. Deletion survives ctx cancellation.
 	defer func() {
 		name := cons.CachedInfo().Name
-		err := js.DeleteConsumer(context.WithoutCancel(ctx), stream, name)
+		err := js.DeleteConsumer(context.WithoutCancel(ctx), RidesStream, name)
 		if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
 			log.Printf("natsx: delete follow consumer %s: %v", name, err)
 		}
@@ -97,6 +85,35 @@ func follow(ctx context.Context, js jetstream.JetStream, stream string, cfg jets
 		}
 		if err := fn(msg); err != nil {
 			return err
+		}
+	}
+}
+
+// opsBuffer is how many messages FollowOps may fall behind before it loses
+// some.
+const opsBuffer = 1024
+
+// FollowOps delivers every message published on the OPS subjects from now on
+// to fn. OPS is live telemetry, not history, so this is a plain subscription:
+// it needs no position in the stream, which a NATS restart empties and counts
+// from 1 again. It returns nil once ctx is done and fn's error if fn fails.
+func FollowOps(ctx context.Context, nc *nats.Conn, subjects []string, fn func(*nats.Msg) error) error {
+	msgs := make(chan *nats.Msg, opsBuffer)
+	for _, subject := range subjects {
+		sub, err := nc.ChanSubscribe(subject, msgs)
+		if err != nil {
+			return fmt.Errorf("natsx: subscribe to %s: %w", subject, err)
+		}
+		defer func() { _ = sub.Unsubscribe() }()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case m := <-msgs:
+			if err := fn(m); err != nil {
+				return err
+			}
 		}
 	}
 }

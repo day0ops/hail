@@ -410,6 +410,11 @@ nats:
         requests:
           cpu: 50m
           memory: 64Mi
+  # Has a disk of its own, see templates/priority-class.yaml.
+  podTemplate:
+    merge:
+      spec:
+        priorityClassName: hail-pinned
   # Own identities (sa/nats, sa/nats-box) instead of the namespace default,
   # so policies can name them.
   serviceAccount:

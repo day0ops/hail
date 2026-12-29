@@ -53,8 +53,8 @@ const (
 	minIdle      = 1 * time.Second
 	maxIdle      = 5 * time.Second
 	errorBackoff = 3 * time.Second
-	// giveUpAfter matches the active_rides TTL: past it the reservation has
-	// expired and waiting on the trip is pointless.
+	// giveUpAfter is well past any ride. The next booking says whether the
+	// trip is still live, and the rider then waits for it again.
 	giveUpAfter = 30 * time.Minute
 	// maxBrowseInFlight bounds concurrent browse requests so a slow
 	// trip-service sheds browse load instead of accumulating goroutines.

@@ -92,6 +92,8 @@ func main() {
 		JS:                js,
 	}
 
+	go srv.RunSweeper(ctx)
+
 	// Infra is already ensured by the time the server starts; readiness
 	// tracks the NATS connection from here on, so a dropped connection flips
 	// /readyz rather than serving commands that can't reach the store.

@@ -235,7 +235,7 @@ func waitIdle(t *testing.T, r rider, activeRides jetstream.KeyValue) {
 		}
 		time.Sleep(5 * time.Second)
 	}
-	t.Fatalf("rider %s still has an active ride after %s; cancel it or wait for it to expire (active_rides TTL 30m)", r.username, leftoverRideBound)
+	t.Fatalf("rider %s still has an active ride after %s; cancel it", r.username, leftoverRideBound)
 }
 
 func eventually(t *testing.T, what string, timeout time.Duration, ok func() (bool, error)) {

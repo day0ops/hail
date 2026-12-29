@@ -3,8 +3,10 @@ package natsx
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -23,6 +25,38 @@ const (
 	ridesMaxAge = 24 * time.Hour
 	opsMaxAge   = time.Hour
 )
+
+// ensureRetryInterval spaces KeepInfra's attempts after a reconnect, while
+// JetStream may still be starting.
+const ensureRetryInterval = time.Second
+
+// KeepInfra is EnsureInfra now and after every reconnect of nc until ctx is
+// done: a restarted NATS server comes back without the memory-backed OPS
+// stream. It replaces nc's reconnect handler.
+func KeepInfra(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, replicas int) error {
+	nc.SetReconnectHandler(func(*nats.Conn) {
+		// Handlers run one at a time, so a retrying one would hold up the
+		// connection's closed handler.
+		go ensureUntilDone(ctx, js, replicas)
+	})
+	return EnsureInfra(ctx, js, replicas)
+}
+
+// ensureUntilDone retries EnsureInfra until it succeeds or ctx is done.
+func ensureUntilDone(ctx context.Context, js jetstream.JetStream, replicas int) {
+	for {
+		err := EnsureInfra(ctx, js, replicas)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		log.Printf("natsx: after reconnect: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(ensureRetryInterval):
+		}
+	}
+}
 
 // EnsureInfra creates or updates every stream and KV bucket a Hail
 // service depends on, with replicas stream/KV replicas in clustered
@@ -63,12 +97,10 @@ func EnsureInfra(ctx context.Context, js jetstream.JetStream, replicas int) erro
 		},
 		{
 			Bucket:   DriverAssignmentsBucket,
-			TTL:      reservationTTL,
 			Replicas: replicas,
 		},
 		{
 			Bucket:   ActiveRidesBucket,
-			TTL:      reservationTTL,
 			Replicas: replicas,
 		},
 		{

@@ -649,15 +649,22 @@ func TestInvalidCodesThrottled(t *testing.T) {
 		t.Errorf("no wrong code was rate limited")
 	}
 
-	// A token comes back every 200 ms, so keep the bucket empty with wrong
-	// codes and send the right code straight after a 429.
+	// A token comes back every 200 ms, which a request to a distant cluster
+	// can outlast, so wrong codes keep the bucket empty in the background.
+	drainCtx, stopDrain := context.WithCancel(ctx)
+	defer stopDrain()
+	var drain sync.WaitGroup
+	for range 20 {
+		drain.Go(func() {
+			for drainCtx.Err() == nil {
+				_, _, _, _ = postJSON(drainCtx, client, joinURL+"/", api.JoinRequest{Code: wrong})
+			}
+		})
+	}
 	var retryAfter string
 	for attempt := 1; retryAfter == ""; attempt++ {
 		if attempt > 5 {
 			t.Fatal("the right code from the drained IP joined in every attempt; want 429 rate_limited")
-		}
-		if status, _, _, err := postJSON(ctx, client, joinURL+"/", api.JoinRequest{Code: wrong}); err != nil || status != http.StatusTooManyRequests {
-			continue
 		}
 		status, header, body, err := postJSON(ctx, httpClient, joinURL+"/", api.JoinRequest{Code: code})
 		switch {
@@ -672,6 +679,8 @@ func TestInvalidCodesThrottled(t *testing.T) {
 			t.Fatalf("right code from the drained IP: status %d %q; want 429 rate_limited", status, errorCode(body))
 		}
 	}
+	stopDrain()
+	drain.Wait()
 	wait, err := strconv.Atoi(retryAfter)
 	if err != nil || wait < 1 {
 		t.Fatalf("429 with Retry-After %q, want whole seconds", retryAfter)
