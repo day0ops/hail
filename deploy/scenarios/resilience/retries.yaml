@@ -33,6 +33,11 @@ metadata:
 spec:
   host: matching-v1.{{ .AppNamespace }}.svc.cluster.local
   trafficPolicy:
+    # Outlier detection turns on zone-aware routing, which would keep all
+    # traffic away from a broken pod in another zone.
+    loadBalancer:
+      localityLbSetting:
+        enabled: false
     outlierDetection:
       # A few matches a minute: one failure has to be enough to eject a pod.
       consecutive5xxErrors: 1
