@@ -19,7 +19,7 @@ By default only the address ranges set in the kit's environment can reach Hail. 
 
 ## With Helm
 
-The chart is at `oci://australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt/charts/hail`. Chart `0.1.3` installs the images tagged `v0.1.3`.
+The chart is at `oci://australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt/charts/hail`. Chart `0.1.4` installs the images tagged `v0.1.4`.
 
 ### What the cluster needs first
 
@@ -67,7 +67,7 @@ kubectl label namespace rideshare app.kubernetes.io/managed-by=Helm
 kubectl annotate namespace rideshare meta.helm.sh/release-name=hail meta.helm.sh/release-namespace=rideshare
 
 helm upgrade --install hail oci://australia-southeast1-docker.pkg.dev/field-engineering-apac/kasunt/charts/hail \
-  --version 0.1.3 --namespace rideshare --values cloud-values.yaml --wait --timeout 10m
+  --version 0.1.4 --namespace rideshare --values cloud-values.yaml --wait --timeout 10m
 ```
 
 Then get the load balancer's address and point the DNS name in `keycloak.publicURL` at it:
