@@ -201,3 +201,38 @@ func TestEmbeddedScenariosOnOneServiceExcludeEachOther(t *testing.T) {
 		t.Fatalf("resilience and fault-injection should both route matching: %v", services)
 	}
 }
+
+// TestOutlierDetectionIgnoresZones checks that a policy that ejects pods
+// turns locality routing off. Istio turns it on with outlier detection, so
+// the waypoint would only call pods in its own zone and never eject a broken
+// one in another.
+func TestOutlierDetectionIgnoresZones(t *testing.T) {
+	list, err := scenarios.Load(scenarios.FS)
+	if err != nil {
+		t.Fatalf("Load(FS): %v", err)
+	}
+	v := scenarios.Vars{AppNamespace: "app", InfraNamespace: "infra", EgressNamespace: "egress", ExternalNamespace: "external"}
+	checked := 0
+	for _, s := range list {
+		for step := range s.Steps {
+			objs, err := s.Render(step+1, v)
+			if err != nil {
+				t.Fatalf("%s step %d: %v", s.Name, step+1, err)
+			}
+			for _, o := range objs {
+				policy, _, _ := unstructured.NestedMap(o.Object, "spec", "trafficPolicy")
+				if policy["outlierDetection"] == nil {
+					continue
+				}
+				checked++
+				enabled, found, err := unstructured.NestedBool(policy, "loadBalancer", "localityLbSetting", "enabled")
+				if err != nil || !found || enabled {
+					t.Errorf("%s step %d: %s must set localityLbSetting.enabled to false", s.Name, step+1, o.GetName())
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no scenario uses outlier detection")
+	}
+}
